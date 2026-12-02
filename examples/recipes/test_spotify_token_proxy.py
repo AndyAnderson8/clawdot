@@ -43,7 +43,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if self.command != "POST" or self.path == "/api/token":
             self.wfile.write(out)
 
-    do_GET = do_PUT = do_POST = handle_any
+    # http.server calls do_<METHOD>, so these names cannot be lower case.
+    do_GET = do_PUT = do_POST = handle_any  # noqa: N815
 
 
 def serve(handler) -> tuple[http.server.HTTPServer, str]:

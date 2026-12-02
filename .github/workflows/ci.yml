@@ -33,6 +33,7 @@ jobs:
     outputs:
       rust: ${{ steps.d.outputs.rust }}
       portal: ${{ steps.d.outputs.portal }}
+      python: ${{ steps.d.outputs.python }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -41,6 +42,11 @@ jobs:
         run: |
           if [ -f Cargo.toml ]; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
           if [ -f portal/package.json ]; then echo "portal=true" >> "$GITHUB_OUTPUT"; else echo "portal=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -d bridges/tests ] || compgen -G 'examples/recipes/test_*.py' > /dev/null; then
+            echo "python=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "python=false" >> "$GITHUB_OUTPUT"
+          fi
 
   commits:
     name: commits (conventional, human-only)
@@ -246,6 +252,39 @@ jobs:
           CI: "true"
           CHROME: /usr/bin/google-chrome
 
+  # The Python sidecars (bridges/, the recipe helpers in examples/recipes/), the same steps as scripts/check.sh:
+  # standard-library tests with no network beyond the loopback address, then ruff lint and formatting with the
+  # settings in bridges/ruff.toml. Python 3.11 is the oldest the bridges support (bridges/README.md); ruff is the
+  # version pinned in bridges/requirements-dev.txt, installed only if its hash matches (REQ-INB-031).
+  python:
+    name: python (bridge and recipe tests, ruff)
+    needs: detect
+    if: needs.detect.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install ruff (pinned, hashes checked)
+        id: install
+        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r bridges/requirements-dev.txt
+      - name: Unit tests (offline)
+        run: |
+          if [ -d bridges/tests ]; then python -B -m unittest discover -s bridges/tests -t bridges -q; fi
+          if compgen -G 'examples/recipes/test_*.py' > /dev/null; then
+            python -B -m unittest discover -s examples/recipes -p 'test_*.py' -q
+          fi
+      # Lint and formatting also run when an earlier step failed, so one run reports every problem.
+      - name: Lint (ruff check)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m ruff check --config bridges/ruff.toml --output-format=github bridges examples
+      - name: Formatting (ruff format; prints the change it wants)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m ruff format --diff --config bridges/ruff.toml bridges examples
+
   # Only the release-specific checks: every other gate already runs as its own job above on the same push.
   release-check:
     name: release readiness
@@ -260,7 +299,7 @@ jobs:
   gate:
     name: gate
     if: always()
-    needs: [detect, commits, docs, scripts, rust, features, dot-build, portal, release-check]
+    needs: [detect, commits, docs, scripts, rust, features, dot-build, portal, python, release-check]
     runs-on: ubuntu-latest
     steps:
       - name: Every required job passed (skipped jobs are fine)

@@ -54,10 +54,10 @@ The bridge only reads. It never writes to Discord.
 
 ```
 python3 -B -m unittest discover -s bridges/tests -t bridges   # from the repository root; stdlib only, loopback only
-pip install -r bridges/requirements-dev.txt                    # ruff, pinned
+pip install -r bridges/requirements-dev.txt                    # ruff, pinned by hash
 ruff check --config bridges/ruff.toml bridges examples && ruff format --check --config bridges/ruff.toml bridges examples
 ```
 
-The tests start fake ClawDot and ntfy servers on the loopback address and drive the real code: the request ClawDot receives, cleaning of hostile text, filters, the rate limit, repeats, reconnection with `since` (also after a stream cut mid-chunk), the refused-token stop and its exit code, that redirects are not followed, and that no secret reaches a body, a log or an error. The Discord library is not imported by the tests; the decisions are plain Python ([`Rules`](clawdot_bridges/discord_bridge.py)), and the glue in `run()` is driven through a small stand-in for the library (rules on the event loop, exit codes). `scripts/check.sh` runs these tests and ruff when they are available.
+The tests start fake ClawDot and ntfy servers on the loopback address and drive the real code: the request ClawDot receives, cleaning of hostile text, filters, the rate limit, repeats, reconnection with `since` (also after a stream cut mid-chunk), the refused-token stop and its exit code, that redirects are not followed, and that no secret reaches a body, a log or an error. The Discord library is not imported by the tests; the decisions are plain Python ([`Rules`](clawdot_bridges/discord_bridge.py)), and the glue in `run()` is driven through a small stand-in for the library (rules on the event loop, exit codes). `scripts/check.sh` runs these tests and ruff when they are available, and the `python` job in CI runs both on Python 3.11, the oldest supported, for every push.
 
-**Not tested:** a real ntfy server, a real Discord gateway, `discord.py` itself, the systemd, Task Scheduler and Docker files (beyond a check of the exit codes the units refuse to restart on), and ruff on this code (it was not installed where this was written; the config is ready).
+**Not tested:** a real ntfy server, a real Discord gateway, `discord.py` itself, and the systemd, Task Scheduler and Docker files (beyond a check of the exit codes the units refuse to restart on).
