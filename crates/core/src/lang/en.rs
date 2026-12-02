@@ -320,7 +320,7 @@ const GRAMMAR: &[(Intent, &[&str])] = &[
     (
         Intent::InboxSnooze,
         &[
-            "snooze [it|that|this] [for {duration}]",
+            "snooze [it|that|this|the alarm|the timer] [for {duration}]",
             "remind me (later|again) [in {duration}]",
             "ask me (later|again) [in {duration}]",
             "not now",
