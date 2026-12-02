@@ -37,14 +37,17 @@ check_message() { # check_message <file> <label>
 }
 
 check_range() { # check_range <rev-range>
-  local range="$1" sha ident tmp
-  for sha in $(git rev-list "$range"); do
+  local range="$1" revs sha ident tmp
+  # An unknown revision (a force-pushed "before", a typo) must fail, not check nothing and pass.
+  revs=$(git rev-list "$range") || { bad "cannot list the commits in $range"; return; }
+  for sha in $revs; do
     ident=$(git log -1 --format='%an <%ae> | %cn <%ce>' "$sha")
     if printf '%s' "$ident" | grep -iqE "$AI_RE"; then
       bad "$(git log -1 --format=%h "$sha"): author/committer must be a human identity, got: $ident"
     fi
   done
-  for sha in $(git rev-list --no-merges "$range"); do
+  revs=$(git rev-list --no-merges "$range") || { bad "cannot list the commits in $range"; return; }
+  for sha in $revs; do
     tmp=$(mktemp)
     git log -1 --format=%B "$sha" >"$tmp"
     check_message "$tmp" "$(git log -1 --format=%h "$sha")"

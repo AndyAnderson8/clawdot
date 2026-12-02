@@ -127,6 +127,27 @@ g feature/x 0 "git branch -f feature/devops HEAD"
 g feature/x 2 "git push --force origin integration/x"
 g feature/x 2 "git push origin HEAD:dev"
 g feature/x 0 "scripts/land.sh feature/x --into integration/x"
+# The Windows program names and a quoted name are the same commands, not a way around the rules.
+g feature/x 2 "git.exe commit $nv -m x"
+g feature/x 2 "git.exe push $nv origin dev"
+g feature/x 2 "git.exe push origin dev"
+g feature/x 2 "C:/Program Files/Git/cmd/git.exe push --force origin feature/x"
+g feature/x 2 "GIT.EXE tag v1.0.0"
+g main 2 "git.exe commit -m x"
+g feature/x 2 "gh.exe pr merge 3"
+g feature/x 2 "'git' commit $nv -m x"
+g feature/x 0 "git.exe status"
+g feature/x 0 "git.exe push origin feature/x"
+
+# check-commit-msg.sh --range must fail on a range it cannot list (a force-pushed "before"), not check nothing and pass.
+cr() { # cr <expected-exit> <range>
+  (cd "$S" && "$root/scripts/check-commit-msg.sh" --range "$2" >/dev/null 2>&1)
+  local got=$?
+  if [ "$got" = "$1" ]; then ok; else fail "check-commit-msg --range exit $got, wanted $1: $2"; fi
+}
+cr 0 "dev..main"
+cr 1 "0123456789abcdef0123456789abcdef01234567..main"
+cr 1 "no-such-branch..main"
 rm -rf "$S"
 
 # --- hook stubs fail closed on main when the versioned hooks are absent ---------------------------
@@ -428,6 +449,15 @@ oout=$(mktemp)
   mkdir -p bridges && echo "# b" >bridges/README.md && git add -A && git commit -q -m "docs: add bridges readme"
   scripts/check.sh >"$oout" 2>&1 || exit 54
   ! grep -qiE "unittest|ruff" "$oout" || exit 55
+  # --release-only runs the release-readiness checks and nothing else (CI's release-check job).
+  if scripts/check.sh --release-only 1.2.3 >"$oout" 2>&1; then exit 59; fi
+  grep -q "no entry for 1.2.3" "$oout" || exit 60
+  printf '## [1.2.3]\n' >CHANGELOG.md && git add -A && git commit -q -m "docs: add changelog"
+  scripts/check.sh --release-only 1.2.3 >"$oout" 2>&1 || exit 61
+  grep -q "check: release readiness passed" "$oout" || exit 62
+  ! grep -qE "documentation|commit messages|shell scripts" "$oout" || exit 63
+  if scripts/check.sh --release-only >/dev/null 2>&1; then exit 64; fi
+  if scripts/check.sh --fast --release-only 1.2.3 >/dev/null 2>&1; then exit 65; fi
   exit 0
 )
 rc=$?
