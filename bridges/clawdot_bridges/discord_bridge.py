@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, Busy, Refused, require_env
+from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, BusyError, RefusedError, require_env
 from .filters import KeywordFilter, cap_priority, load_config, priority_name
 from .limits import Dedupe, TokenBucket
 from .sanitize import clean_name, clean_text
@@ -137,7 +137,7 @@ def send(settings: Settings, client: AnnounceClient, say: Say) -> str:
         out = client.say(
             say.text, source=settings.source, title=say.title, priority=say.priority, ttl_secs=settings.ttl_secs
         )
-    except Busy:
+    except BusyError:
         return "dropped: ClawDot is busy"
     return out.detail
 
@@ -191,7 +191,7 @@ def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
             import asyncio
 
             result = await asyncio.get_running_loop().run_in_executor(None, send, settings, client, say)
-        except Refused as e:
+        except RefusedError as e:
             log.error("%s", e)
             refused = True
             await bot.close()

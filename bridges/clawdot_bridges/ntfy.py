@@ -21,7 +21,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, Busy, Refused, require_env, urlopen
+from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, BusyError, RefusedError, require_env, urlopen
 from .filters import KeywordFilter, cap_priority, load_config, priority_name
 from .limits import Dedupe, TokenBucket
 from .sanitize import clean_name, clean_text
@@ -137,7 +137,7 @@ class Bridge:
                 priority=priority,
                 ttl_secs=self.s.ttl_secs,
             )
-        except Busy:
+        except BusyError:
             return "dropped: ClawDot is busy"
         self.sent += 1
         return outcome.detail
@@ -193,7 +193,7 @@ def run(
                 since = m.id or since
                 try:
                     log.info("%s %s: %s", m.topic, m.id, bridge.handle(m))
-                except Refused as e:
+                except RefusedError as e:
                     log.error("%s", e)
                     return EXIT_REFUSED
                 except BridgeError as e:

@@ -16,7 +16,7 @@ from unittest import mock
 
 from clawdot_bridges import discord_bridge as dc
 from clawdot_bridges import ntfy
-from clawdot_bridges.announce import EXIT_REFUSED, AnnounceClient, BridgeError, Busy, Refused
+from clawdot_bridges.announce import EXIT_REFUSED, AnnounceClient, BridgeError, BusyError, RefusedError
 from clawdot_bridges.filters import load_config
 
 TOKEN = "cdt_test_token_value"
@@ -139,7 +139,7 @@ class AnnounceClientTest(unittest.TestCase):
         self.assertNotIn(TOKEN, repr(AnnounceClient(self.url, TOKEN)))
 
     def test_refusals_are_clear_and_never_contain_the_token(self):
-        for status, exc in [(401, Refused), (429, Busy), (500, BridgeError)]:
+        for status, exc in [(401, RefusedError), (429, BusyError), (500, BridgeError)]:
             FakeClawDot.status = status
             FakeClawDot.answer = {"error": "x"}
             with self.assertRaises(exc) as cm:

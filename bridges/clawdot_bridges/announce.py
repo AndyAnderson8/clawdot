@@ -22,11 +22,11 @@ class BridgeError(Exception):
     """A failure with a message that is safe to log (it never contains a token)."""
 
 
-class Refused(BridgeError):
+class RefusedError(BridgeError):
     """ClawDot refused the credential; retrying will not help until the token is fixed."""
 
 
-class Busy(BridgeError):
+class BusyError(BridgeError):
     """ClawDot asked the bridge to slow down (HTTP 429)."""
 
 
@@ -95,9 +95,9 @@ class AnnounceClient:
         except urllib.error.HTTPError as e:
             e.close()
             if e.code == 401:
-                raise Refused("ClawDot refused the token (401): is it current and the endpoint on?") from None
+                raise RefusedError("ClawDot refused the token (401): is it current and the endpoint on?") from None
             if e.code == 429:
-                raise Busy("ClawDot says too many requests (429)") from None
+                raise BusyError("ClawDot says too many requests (429)") from None
             if 300 <= e.code < 400:
                 raise BridgeError(f"ClawDot answered with a redirect (HTTP {e.code}), which is not followed") from None
             raise BridgeError(f"ClawDot answered HTTP {e.code}") from None
