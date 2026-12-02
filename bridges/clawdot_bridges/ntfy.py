@@ -10,6 +10,7 @@ ntfy is a topic-based push service. This sidecar holds a long-lived ``GET <serve
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import logging
 import sys
@@ -20,7 +21,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
-from .announce import AnnounceClient, Busy, BridgeError, Refused, require_env
+from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, Busy, Refused, require_env, urlopen
 from .filters import KeywordFilter, cap_priority, load_config, priority_name
 from .limits import Dedupe, TokenBucket
 from .sanitize import clean_name, clean_text
@@ -154,7 +155,7 @@ def stream_lines(
     req = urllib.request.Request(url, headers={"Accept": "application/x-ndjson"})  # noqa: S310
     if auth_header:
         req.add_header("Authorization", auth_header)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+    with urlopen(req, timeout=timeout) as resp:  # a redirect is an HTTPError: the credentials stay with this server
         for raw in resp:
             yield raw.decode("utf-8", errors="replace").strip()
 
@@ -194,7 +195,7 @@ def run(
                     log.info("%s %s: %s", m.topic, m.id, bridge.handle(m))
                 except Refused as e:
                     log.error("%s", e)
-                    return 1
+                    return EXIT_REFUSED
                 except BridgeError as e:
                     log.warning("%s", e)
                 if stop():
@@ -202,9 +203,10 @@ def run(
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
                 log.error("ntfy refused the credentials (%s); check NTFY_TOKEN or NTFY_USER and NTFY_PASSWORD", e.code)
-                return 1
+                return EXIT_REFUSED
             log.warning("ntfy answered HTTP %s", e.code)
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException):
+            # HTTPException: a stream cut mid-chunk raises IncompleteRead, which is not an OSError.
             log.warning("lost the ntfy stream; retrying in %.0f s", delay)
         sleep(delay)
         delay = min(delay * 2, 60.0)

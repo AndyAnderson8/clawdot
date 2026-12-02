@@ -20,7 +20,8 @@ Discord's gateway needs WebSockets, heartbeats and resumption, which is why that
 * **Stale messages expire.** Each post carries `ttl_secs` (default 900), after which ClawDot drops it unspoken.
 * **Urgency is capped.** `urgent` is spoken in quiet hours, so a bridge only asks for it if `max_priority = "urgent"` is set on purpose. ntfy's priority 5 and any Discord `urgent_keywords` are then mapped to it; by default they are spoken as normal.
 * **Secrets only in the environment.** A settings file with a key that looks like a secret (`token`, `password`, `secret`) is refused. The token appears in an `Authorization` header only; errors and logs never contain it.
-* **A wrong token stops the bridge** (exit 1, and the service units do not restart on it) instead of retrying forever against the speaker.
+* **No redirects.** Neither ClawDot's announce API nor ntfy redirects, and following one would carry the `Authorization` header to wherever it points, so a redirect is treated as an error: the post fails, or the ntfy stream is retried after the usual delay.
+* **A wrong token stops the bridge** (exit 3, whether ClawDot, ntfy or Discord refused it; bad settings exit 2) instead of retrying forever against the speaker. The service units restart on neither, but do restart after a crash or a network failure at start-up (exit 1).
 
 ## Set up
 
@@ -30,7 +31,7 @@ Discord's gateway needs WebSockets, heartbeats and resumption, which is why that
 
 ### ntfy
 
-Use your own ntfy server if you can: on the public `ntfy.sh` the topic name is the only secret. The bridge opens `GET <server>/<topics>/json` (a stream with one JSON message per line), ignores everything but `message` events, and after a dropped connection reconnects with `since=<last message id>` so a gap does not repeat or lose messages. The reconnect delay grows from 1 s to 60 s. Authentication: `NTFY_TOKEN` is sent as `Authorization: Bearer ...`, `NTFY_USER` and `NTFY_PASSWORD` as Basic. The Bearer form for access tokens was **not confirmed** on the ntfy pages read; if a protected server refuses the token, use user and password.
+Use your own ntfy server if you can: on the public `ntfy.sh` the topic name is the only secret. The bridge opens `GET <server>/<topics>/json` (a stream with one JSON message per line), ignores everything but `message` events, and after a dropped connection (including one cut in the middle of the stream) reconnects with `since=<last message id>` so a gap does not repeat or lose messages. The reconnect delay grows from 1 s to 60 s. Authentication: `NTFY_TOKEN` is sent as `Authorization: Bearer ...`, `NTFY_USER` and `NTFY_PASSWORD` as Basic. The Bearer form for access tokens was **not confirmed** on the ntfy pages read; if a protected server refuses the token, use user and password.
 
 ### Discord
 
@@ -57,6 +58,6 @@ pip install -r bridges/requirements-dev.txt                    # ruff, pinned
 ruff check --config bridges/ruff.toml bridges examples && ruff format --check --config bridges/ruff.toml bridges examples
 ```
 
-The tests start fake ClawDot and ntfy servers on the loopback address and drive the real code: the request ClawDot receives, cleaning of hostile text, filters, the rate limit, repeats, reconnection with `since`, the refused-token stop, and that no secret reaches a body, a log or an error. The Discord library is not imported by the tests; the decisions are plain Python ([`Rules`](clawdot_bridges/discord_bridge.py)). `scripts/check.sh` runs these tests and ruff when they are available.
+The tests start fake ClawDot and ntfy servers on the loopback address and drive the real code: the request ClawDot receives, cleaning of hostile text, filters, the rate limit, repeats, reconnection with `since` (also after a stream cut mid-chunk), the refused-token stop and its exit code, that redirects are not followed, and that no secret reaches a body, a log or an error. The Discord library is not imported by the tests; the decisions are plain Python ([`Rules`](clawdot_bridges/discord_bridge.py)), and the glue in `run()` is driven through a small stand-in for the library (rules on the event loop, exit codes). `scripts/check.sh` runs these tests and ruff when they are available.
 
-**Not tested:** a real ntfy server, a real Discord gateway, `discord.py` itself (the glue in `run()` that turns a Discord message into the plain `Incoming` record), the systemd, Task Scheduler and Docker files, and ruff on this code (it was not installed where this was written; the config is ready).
+**Not tested:** a real ntfy server, a real Discord gateway, `discord.py` itself, the systemd, Task Scheduler and Docker files (beyond a check of the exit codes the units refuse to restart on), and ruff on this code (it was not installed where this was written; the config is ready).
