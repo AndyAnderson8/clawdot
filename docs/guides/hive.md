@@ -13,15 +13,15 @@ safe under any answer was built.
   export or diagnostic. A damaged identity file is an error, never a silent new identity.
 - **Announce.** The speaker announces `_clawdot._tcp` over mDNS/DNS-SD (RFC 6762, 6763): two announcements a second
   apart at start, answers to queries (at most one a second, with known-answer suppression), and a goodbye
-  (TTL 0) on an orderly stop. Its TXT record is exactly `v=1`, `id=<device id>`, `p=<portal port>`. The device
+  (TTL 0) on an orderly stop: SIGTERM, SIGINT (Ctrl-C), the console's `quit`, or the console closing. Its TXT record is exactly `v=1`, `id=<device id>`, `p=<portal port>`. The device
   name is **not** published unless you pass `--hive-publish-name`; without it other speakers show the instance
   label `clawdot-<first 12 hex of the id>`.
 - **Browse.** It asks for other speakers at start and again at 1, 2, 4... seconds up to every 15 minutes, and lists
   what it hears in memory only. A peer expires when its record's TTL runs out (75 minutes) or at once on its
   goodbye. At most 32 peers are kept. The address shown is where the packet came from, never a value read from the
   packet.
-- **What is checked on what arrives.** A packet from a source address that is not loopback, private (RFC 1918) or
-  link-local (IPv4 or IPv6) is dropped before it is read. A peer's address is the packet's source address. An A
+- **What is checked on what arrives.** A packet from a source address that is not loopback, private (RFC 1918, or
+  the shared space `100.64.0.0/10` that Tailscale uses) or link-local (IPv4 or IPv6) is dropped before it is read. A peer's address is the packet's source address. An A
   record in the response is ignored, so a machine with several addresses is listed under the one it sent from. The first address to announce an
   id keeps it until its record runs out, and only that address can say goodbye for it.
 - **API.** `GET /api/hive/peers` (administrator only, [openapi](../api/openapi.yaml)) returns this speaker's id,
@@ -49,10 +49,9 @@ use `native`: ClawDot's responder shared the port, an independent mDNS client on
 port, id and address back, and two speakers started on the Dot listed each other through `/api/hive/peers`.
 
 The `avahi` mode is for systems that do run the daemon: ClawDot writes `/etc/avahi/services/clawdot.service` (type,
-port and the same TXT set), which the daemon watches and publishes itself, and removes nothing on a crash (see below).
-Browsing in this mode opens a second socket on 5353 with address and port reuse and joins the group. That mode has
-not been tried on a real system. The
-announcer sits behind the `Announcer` trait so another route (for example D-Bus) can replace the file later.
+port and the same TXT set), which the daemon watches and publishes itself. An orderly stop removes the file, so Avahi
+stops announcing the speaker; a crash removes nothing (see below). Browsing in this mode opens a second socket on
+5353 with address and port reuse and joins the group. That mode has not been tried on a real system.
 
 ## What it does not do
 
@@ -69,8 +68,10 @@ announcer sits behind the `Announcer` trait so another route (for example D-Bus)
   or name.
 - **No probing or conflict handling**, no random response delay, no IPv6, no unicast responses, and only the
   default network interface. mDNS does not cross a router, a guest network or an isolated Wi-Fi.
-- **No goodbye on a crash or kill.** The process has no signal handler, so a stopped speaker lingers in others'
-  lists until its TTL runs out, and in `avahi` mode the service file stays and Avahi keeps announcing it.
+- **No goodbye on a crash or SIGKILL.** Only an orderly stop (SIGTERM, SIGINT, `quit`) sends the goodbye and
+  removes the `avahi` service file. After a crash, a SIGKILL, or a stop that gave up waiting for the disk
+  (REQ-CFG-085), the speaker lingers in others' lists until its TTL runs out, and in `avahi` mode the service file
+  stays and Avahi keeps announcing a speaker that is not running until the file is deleted.
 - **No portal page** and no persistence of the peer list.
 
 ## Cost
@@ -82,5 +83,6 @@ yet measured: the same figure on armv7, idle RSS, and idle network bytes on a Do
 ## Tests
 
 All on loopback, with no multicast: identity stability, private file modes and tamper handling (Unix), the TXT round
-trip and exact TXT set, hostile packets, two in-process announcers finding each other and forgetting on goodbye, a
-browse-only node, a stale peer expiring, and the API. Real multicast on a LAN is not covered by an automated test.
+trip and exact TXT set, hostile packets, two in-process announcers finding each other and forgetting on goodbye, the
+goodbye leaving even when the runtime will not run again, an orderly stop removing the `avahi` file, a browse-only
+node, a stale peer expiring, and the API. Real multicast on a LAN is not covered by an automated test.
