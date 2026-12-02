@@ -25,7 +25,7 @@ Legend: **Done** = implemented and tested. **Partial** = some of the requirement
 | INB-015 reference agent bridge | Done | `crates/bridge` | bridge and `agent_loop` tests |
 | INB-016 "what are my agents doing" | Done | `Inbox::status_by_source`, `summary::status_sentence` | status tests |
 | INB-017 reply types | Done | `ReplyKind`, assistant intents (`ack`, `instruct`; snooze, dismiss, details are local) | agent-loop tests |
-| INB-018 bounded spoken summaries | Partial | prompt, clamp, fallback done; the `summary_model` call needs the LLM client | summary tests |
+| INB-018 bounded spoken summaries | Partial | prompt, clamp and fallback in `inbox::summary`; the summary asks the conversation model (`llm.model`) through `speaker::summarise` (there is no separate summary model) | summary tests |
 | INB-019 "Connect an agent" UI flow | Not started | needs the portal | |
 | INB-020 pluggable bridge harnesses | Done (Claude Code only) | `bridge::harness` | harness tests |
 
@@ -36,7 +36,7 @@ Legend: **Done** = implemented and tested. **Partial** = some of the requirement
 | TMR-001 timers, alarms, reminders | Done | `core::sched` | sched tests |
 | TMR-002 fire within +/- 1 s | Partial | deadlines are exact; the console loop ticks at 1 s | |
 | TMR-003 persist, work offline | Done | `sched`, `store` | `state_survives_a_restart` |
-| TMR-004 recurrence, dismiss, snooze | Partial | recurrence and snooze API done; no voice "snooze" for a ringing alarm | |
+| TMR-004 recurrence, dismiss, snooze | Partial (voice done, button not checked) | recurrence in `sched`; "stop" or "dismiss" silences; "snooze [for N]" within 5 minutes of an alarm or timer ringing snoozes it (`Assistant::snooze_ringing`), otherwise it snoozes the open agent event | `a_ringing_alarm_is_snoozed_by_voice_and_the_open_event_is_left_alone`, `a_timer_is_snoozable_while_it_rings_and_not_after_stop_or_the_window` |
 | TMR-005 time zone and DST | Done | `IanaZone` with bundled database | DST test across the 2026 spring-forward |
 | TMR-006 no firing until the clock is valid | Done | `Clock::wall_clock_valid` | `nothing_fires_until_the_wall_clock_is_valid` |
 | TMR-009 unset clock is admitted, not answered from | Done | `assistant::CLOCK_UNSET`, startup warning, status `clock_valid` | `an_unset_clock_is_admitted_not_read_out_as_the_time`, `time_dependent_tools_refuse_an_unset_clock` |
@@ -48,7 +48,7 @@ Legend: **Done** = implemented and tested. **Partial** = some of the requirement
 | ID | Status | Notes |
 |---|---|---|
 | AST-010 local fast path | Done | `core::fastpath` and `core::assistant`; speed and pathological-input tests |
-| AST-001..003, 005..009, 011..014 | Not started | need the LLM client (OpenAI-compatible, streaming, tools, MCP, limits) |
+| AST-001..003, 005..008, 011..014 (009 removed in 0.68) | Not started | need the LLM client (OpenAI-compatible, streaming, tools, MCP, limits) |
 | AST-004 built-in tools | Partial | timers, alarms, reminders, and inbox control work through the fast path; LLM tool versions not built |
 
 ## Satellite protocol (SAT)
@@ -102,8 +102,8 @@ Spec [0006](../specs/0006-device-layer-contract.md); the daemon is `crates/devic
 | DEV-013 equivalents | Done | `caps::Capability::equivalent` | `caps` tests |
 | DEV-014 local tones | Done | `tone`, `daemon` | `tone` and `daemon` tests |
 | DEV-015 honest mute | Done | `daemon`, `caps` | `daemon` and `caps` tests |
-| DEV-016 ducking | Partial: software, the daemon's own audio only | `daemon::GainOut` | `daemon` tests |
-| DEV-017 push-to-talk and wake seam | Done; first engine behind the `mww` feature (not fed by the daemon yet) | `wake`, `wake_mww`, `button` | `wake` and `wake_mww` tests |
+| DEV-016 ducking | Not built: declared absent; one sound at a time stands in for ducking its own audio | `caps`, the `AudioOut::duck` hook | `caps` tests, conformance case 016 (skip) |
+| DEV-017 push-to-talk and wake seam | Done; first engine behind the `mww` feature | `wake`, `wake_mww`, `button` | `wake` and `wake_mww` tests |
 | DEV-019 forbidden paths | Done | `BoardFile::path_allowed` | `board_file` tests |
 | DEV-020 bounded queues, local functions offline | Done | `button::KeyButtons`, `daemon::run_forever` | `button` and `daemon` tests |
 | DEV-021 no C in the default build | Done | manifest | inspection |

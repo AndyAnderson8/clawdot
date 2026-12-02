@@ -1,5 +1,5 @@
 //! One conversational turn with the language model: bounded history, a bounded tool loop, enforced
-//! confirmation for risky tools, a fallback model, and usage limits (REQ-AST-002, 003, 006..009, 011).
+//! confirmation for risky tools, and usage limits (REQ-AST-002, 003, 006..008, 011).
 //!
 //! The model is never trusted: tool arguments are validated, unknown tools are refused, a tool that needs
 //! confirmation is *held by the host* (REQ-SEC-011): the host records the exact tool and arguments, asks the

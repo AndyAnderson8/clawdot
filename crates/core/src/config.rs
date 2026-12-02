@@ -32,9 +32,9 @@ pub struct LimitsConfig {
     pub max_requests_per_day: Option<u32>,
     /// Spend per local day in US dollars; must not be negative.
     pub daily_spend_usd: Option<f64>,
-    /// Actions (calls that are not read-only) per local day; 0 stops all actions (default 100, REQ-SEC-015).
+    /// Actions (calls that are not read-only) per local day; 0 stops all actions. Off unless set (REQ-SEC-015).
     pub max_actions_per_day: Option<u32>,
-    /// Costly and destructive calls per local day (default 20, REQ-SEC-015).
+    /// Costly and destructive calls per local day. Off unless set (REQ-SEC-015).
     pub max_costly_per_day: Option<u32>,
     /// Describe actions instead of running them (default off, REQ-SEC-016).
     pub dry_run: Option<bool>,
@@ -496,11 +496,8 @@ impl Config {
         {
             return Err("config: `llm.url` must start with http:// or https://".into());
         }
-        if self.llm.url.is_none()
-            && (self.llm.fallback_model.is_some() || self.llm.summary_model.is_some())
-        {
-            return Err("config: `llm.fallback_model` and `llm.summary_model` need `llm.url` and `llm.model`".into());
-        }
+        // `llm.fallback_model` and `llm.summary_model` are retired and ignored (the start-up warning says so),
+        // so they are not checked against anything: an older file that has them loads whatever else it says.
         Ok(())
     }
 
@@ -661,6 +658,20 @@ mod tests {
         assert_eq!(c.endpoints.len(), 2);
     }
 
+    // REQ-AST-009 (removed), REQ-CFG-037: the backup and summary model keys are retired. An older file that has
+    // them loads, even with no language model set, and they are ignored (seed.rs warns about them).
+    #[test]
+    fn the_retired_model_keys_load_on_their_own() {
+        for text in [
+            r#"{"llm": {"summary_model": "m"}}"#,
+            r#"{"llm": {"fallback_model": "m"}}"#,
+            r#"{"llm": {"fallback_model": "a", "summary_model": "b", "key_env": "K"}}"#,
+        ] {
+            let c = Config::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert!(c.llm.url.is_none() && c.llm.model.is_none(), "{text}");
+        }
+    }
+
     // REQ-SEC-015, REQ-SEC-016
     #[test]
     fn action_caps_and_dry_run_are_configurable() {
@@ -756,7 +767,6 @@ mod tests {
             (r#"{"llm": {"url": "https://x"}}"#, "together"),
             (r#"{"llm": {"model": "m"}}"#, "together"),
             (r#"{"llm": {"url": "ftp://x", "model": "m"}}"#, "http"),
-            (r#"{"llm": {"summary_model": "m"}}"#, "need"),
             (r#"{"limits": {"daily_spend_usd": -1}}"#, "zero or more"),
             (r#"{"satellite": {"listen": "127.0.0.1:1"}}"#, "speech"),
             (r#"{"satellite": {"listen": "x"}}"#, "address"),

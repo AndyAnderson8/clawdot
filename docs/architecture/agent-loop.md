@@ -89,7 +89,7 @@ What remains for barge-in (REQ-VOI-005): hearing "stop" over the assistant's own
 
 ## Long results (REQ-AST-024)
 
-A successful result over 400 characters (`agent.summarize_over_chars`, 0 turns it off) is stored (the last 5, 2,000 characters each), summarised by `llm.summary_model` (the primary model if unset; no tools; the text fenced and labelled as data; clamped to two sentences) and replaced in the model's context by the summary, a note that it came from untrusted text, and an id. The model can call `result_details` with the id to read the fenced full text. If the summary model fails, the summary is "<tool> returned a long result (N characters)." The audit record of the call keeps up to 2,000 characters of the result, redacted line by line, in `detail` (shown by `GET /api/audit`), so the portal has the full text.
+A successful result over 400 characters (`agent.summarize_over_chars`, 0 turns it off) is stored (the last 5, 2,000 characters each), summarised by the conversation model, `llm.model` (there is no separate summary model; no tools; the text fenced and labelled as data; clamped to two sentences) and replaced in the model's context by the summary, a note that it came from untrusted text, and an id. The model can call `result_details` with the id to read the fenced full text. If that request fails, the summary is "<tool> returned a long result (N characters)." The audit record of the call keeps up to 2,000 characters of the result, redacted line by line, in `detail` (shown by `GET /api/audit`), so the portal has the full text.
 
 ## Errors (REQ-AST-025)
 

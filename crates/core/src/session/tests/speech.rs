@@ -116,27 +116,24 @@ async fn a_long_result_is_replaced_by_a_summary_and_the_full_text_is_one_call_aw
     };
     let b = Script::new(vec![
         calls(&[("c1", "report", "{}")]),
-        text("The report is mostly fine. One check failed."), // the summary model
+        text("The report is mostly fine. One check failed."), // the summary, from the same model
         calls(&[("c2", "result_details", r#"{"id":1}"#)]),
         text("It is long."),
     ]);
     let mut c = conv();
-    let config = TurnConfig {
-        summary_model: Some("cheap".into()),
-        ..cfg()
-    };
     let r = lturn(
         &TurnCtl::default(),
         &b,
         &mut h,
         &mut c,
-        &config,
+        &cfg(),
         "read the report",
     )
     .await;
     assert_eq!(r.speech, "It is long.");
     let reqs = b.requests();
-    assert_eq!(reqs[1].model, "cheap");
+    // There is no separate summary model: the summary asks the conversation model (REQ-AST-024).
+    assert_eq!(reqs[1].model, "primary");
     assert!(reqs[1].tools.is_empty(), "the summariser has no tools");
     assert!(reqs[1].messages[1].content.contains("<tool_result>"));
     let told = &reqs[2].messages.last().unwrap().content;
