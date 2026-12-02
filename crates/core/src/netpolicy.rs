@@ -7,6 +7,11 @@
 //! because what must not travel (audio, a key, a conversation) differs, but the decision is
 //! [`crosses_internet_unencrypted`] for all of them.
 //!
+//! It is also the one definition of a private address ([`is_private_ip`]): the same set of addresses may receive
+//! plain HTTP, may choose open mode and finish setup (REQ-CFG-020, REQ-CFG-021), and may be heard by local-network
+//! discovery, so a peer that setup accepts (a laptop on Tailscale, say) is never refused as a plain-http model
+//! server.
+//!
 //! Two outbound clients deliberately follow a different rule: the updater is stricter (https, or loopback for
 //! its tests) and the MCP and HTTP-tool clients are looser (the administrator names the server and the tool).
 
@@ -23,13 +28,25 @@ pub fn is_private_host(host: &str) -> bool {
     h.parse::<IpAddr>().is_ok_and(is_private_ip)
 }
 
-/// Whether an address is loopback, private (RFC 1918, or unique-local for IPv6) or link-local (`169.254.0.0/16`,
-/// `fe80::/10`): the addresses that plain HTTP may go to, and the only ones local-network discovery listens to.
+/// Whether an address is loopback, private (RFC 1918, or unique-local for IPv6), link-local (`169.254.0.0/16`,
+/// `fe80::/10`) or in the shared address space `100.64.0.0/10` (Tailscale and carrier-grade NAT). An IPv4 address
+/// written as IPv4-mapped IPv6 (`::ffff:192.168.1.5`, as a dual-stack socket reports it) is judged as the IPv4
+/// address. These are the addresses that plain HTTP may go to (REQ-SEC-001), that may choose open mode and finish
+/// setup (REQ-CFG-020, REQ-CFG-021), and the only ones local-network discovery listens to.
 #[must_use]
 pub fn is_private_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
         IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return is_private_ip(IpAddr::V4(v4));
+            }
             let first = a.segments()[0];
             // Unique-local is fc00::/7; link-local is fe80::/10 (no stable std helper on this toolchain).
             a.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
@@ -91,6 +108,36 @@ mod tests {
         assert!(!refused("http://localhost:11434/v1"));
         assert!(!refused("http://192.168.1.9:9000/v1"));
         assert!(!refused("http://dot.local/v1"));
+        // REQ-SEC-001: an Ollama reached over Tailscale is on the private network, as setup already treats it.
+        assert!(!refused("http://100.101.102.103:11434/v1"));
+        assert!(refused("http://100.128.0.1:11434/v1"));
+    }
+
+    // REQ-SEC-001, REQ-CFG-020, REQ-CFG-021: one rule for what is private, whoever asks. The shared address
+    // space (100.64.0.0/10) counts, and an IPv4-mapped IPv6 address is judged by its IPv4 address.
+    #[test]
+    fn the_shared_space_and_mapped_private_addresses_are_private() {
+        let private = |s: &str| is_private_ip(s.parse().unwrap());
+        for ok in [
+            "100.64.0.10",
+            "100.127.255.1",
+            "::ffff:192.168.0.5",
+            "::ffff:100.64.1.2",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.1.1",
+        ] {
+            assert!(private(ok), "{ok}");
+        }
+        for bad in [
+            "100.128.0.1",
+            "100.63.0.1",
+            "::ffff:8.8.8.8",
+            "::ffff:100.128.0.1",
+        ] {
+            assert!(!private(bad), "{bad}");
+        }
+        assert!(is_private_host("100.64.0.1"));
+        assert!(is_private_host("::ffff:192.168.1.5"));
     }
 
     // REQ-SEC-001: an IPv6 link-local address is on the private network, as an IPv4 one is.

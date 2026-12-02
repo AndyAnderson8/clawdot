@@ -7,11 +7,15 @@
 //!   *monotonic* reading ([`crate::sched::Clock::monotonic_secs`]): a session, the reset window and its
 //!   cooldown are durations, and a step of the wall clock must not lengthen or shorten them. Nothing here is
 //!   written to disk, so a reading never has to outlive the process.
-//! * [`is_private`]: which peers may complete setup or use open mode.
+//! * Which peers may complete setup or use open mode: the private addresses of
+//!   [`crate::netpolicy::is_private_ip`], the same rule that decides where plain HTTP may go.
 //! * Forgotten password (REQ-CFG-069): a short in-memory *reset window* opened by a device button. There is no
 //!   recovery code (REQ-CFG-067, 068, 071..073 are removed).
 
 use crate::inbox::endpoint::{constant_time_eq, generate_token, hash_token, verify_token};
+// Open mode and setup are limited to private addresses (REQ-CFG-020, REQ-CFG-021), by the one rule that also
+// decides where plain HTTP may go.
+use crate::netpolicy::is_private_ip;
 use crate::sched::Ts;
 use crate::store::{JsonStore, StoreError};
 use serde::{Deserialize, Serialize};
@@ -127,28 +131,6 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
 #[must_use]
 pub fn is_legacy(stored: &str) -> bool {
     !stored.starts_with(PREFIX)
-}
-
-/// Whether `ip` is loopback, private, link-local, or in 100.64.0.0/10 (shared space used by Tailscale and
-/// carrier-grade NAT). Open mode and setup are limited to these (REQ-CFG-020, REQ-CFG-021).
-#[must_use]
-pub fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            v.is_loopback()
-                || v.is_private()
-                || v.is_link_local()
-                || (o[0] == 100 && (o[1] & 0xc0) == 64)
-        }
-        IpAddr::V6(v) => {
-            if let Some(m) = v.to_ipv4_mapped() {
-                return is_private(IpAddr::V4(m));
-            }
-            let s = v.segments()[0];
-            v.is_loopback() || (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80
-        }
-    }
 }
 
 /// Why an administrator operation failed.
@@ -324,7 +306,7 @@ impl Admin {
     /// Whether open mode may be chosen with this listen address.
     #[must_use]
     pub fn open_allowed(&self) -> bool {
-        self.listen.is_unspecified() || is_private(self.listen)
+        self.listen.is_unspecified() || is_private_ip(self.listen)
     }
 
     /// Complete setup with open mode.
@@ -364,7 +346,7 @@ impl Admin {
         if self.mode() != Mode::Setup {
             return Err(AdminError::AlreadySetUp);
         }
-        if !is_private(peer) {
+        if !is_private_ip(peer) {
             return Err(AdminError::NotPrivate);
         }
         Ok(())
@@ -429,7 +411,7 @@ impl Admin {
     ) -> Result<(), AdminError> {
         match self.mode() {
             Mode::Setup => Err(AdminError::SetupRequired),
-            Mode::Open if is_private(peer) => Ok(()),
+            Mode::Open if is_private_ip(peer) => Ok(()),
             Mode::Open => Err(AdminError::NotPrivate),
             Mode::Password => match bearer {
                 Some(b) if self.session_ok(b, mono) => Ok(()),
@@ -500,7 +482,7 @@ impl Admin {
         if self.mode() != Mode::Password {
             return Err(AdminError::NoPassword);
         }
-        if !is_private(peer) {
+        if !is_private_ip(peer) {
             return Err(AdminError::NotPrivate);
         }
         if self.window_left(mono) == 0 {
@@ -661,7 +643,7 @@ mod tests {
             "fe80::1",
             "::ffff:192.168.0.5",
         ] {
-            assert!(is_private(ip(a)), "{a}");
+            assert!(is_private_ip(ip(a)), "{a}");
         }
         for a in [
             "8.8.8.8",
@@ -671,7 +653,7 @@ mod tests {
             "2001:db8::1",
             "::ffff:8.8.8.8",
         ] {
-            assert!(!is_private(ip(a)), "{a}");
+            assert!(!is_private_ip(ip(a)), "{a}");
         }
     }
 
