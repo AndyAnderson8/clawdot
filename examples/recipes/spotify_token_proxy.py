@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import hmac
 import http.server
@@ -185,10 +186,8 @@ def serve(args: argparse.Namespace) -> int:
     tokens = Tokens(args.client_id, Path(args.token_file))
     httpd = http.server.ThreadingHTTPServer((host, int(port)), make_handler(tokens, key))
     sys.stderr.write(f"Listening on {args.listen}\n")
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         httpd.serve_forever()
-    except KeyboardInterrupt:
-        pass
     return 0
 
 
