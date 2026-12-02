@@ -27,7 +27,8 @@ OPTIONS:
                          --claude-arg --permission-mode --claude-arg acceptEdits
     --prefix TEXT        Text placed before the spoken words
     --state FILE         Where handled reply ids are remembered
-    --dry-run            Print the commands instead of running them
+    --dry-run            Print the commands instead of running them; nothing is acknowledged or
+                         remembered, so the replies stay pending for the real bridge
     --once               Handle replies on one connection, then exit when it closes
     -h, --help           Show this help
 
@@ -123,6 +124,16 @@ fn open_state(state_path: Option<&Path>) -> Handled {
     }
 }
 
+/// The record of handled replies for this run. A dry run keeps it in memory only: it must not mark a real reply
+/// handled, or the real bridge would skip it later.
+fn state_for(dry_run: bool, state_path: Option<&Path>) -> Handled {
+    if dry_run {
+        Handled::in_memory()
+    } else {
+        open_state(state_path)
+    }
+}
+
 /// Follow the event stream, reconnecting with a growing pause, until `once` is satisfied or the token is
 /// refused.
 fn stream_forever(
@@ -190,7 +201,7 @@ fn main() -> ExitCode {
     };
 
     let state_path = args.state.or_else(|| default_state_path(&args.endpoint));
-    let mut handled = open_state(state_path.as_deref());
+    let mut handled = state_for(args.dry_run, state_path.as_deref());
 
     let cfg = Config {
         url,
@@ -198,6 +209,7 @@ fn main() -> ExitCode {
         token,
         read_timeout: Duration::from_secs(45),
         harness: Box::new(args.claude),
+        dry_run: args.dry_run,
     };
     let mut runner: Box<dyn Runner> = if args.dry_run {
         Box::new(DryRunner)
@@ -212,4 +224,26 @@ fn main() -> ExitCode {
         if args.dry_run { " (dry run)" } else { "" }
     );
     stream_forever(&cfg, &mut handled, runner.as_mut(), args.once)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use clawdot_bridge::state::Key;
+
+    #[test]
+    fn a_dry_run_leaves_the_state_file_alone() {
+        let dir = std::env::temp_dir().join(format!("clawdot-bridge-dry-{}", std::process::id()));
+        let path = dir.join("e.handled");
+        let key = Key {
+            id: 1,
+            queued_at: Some(0),
+        };
+        state_for(true, Some(&path)).insert(key).unwrap();
+        assert!(!path.exists(), "a dry run wrote the real state file");
+        state_for(false, Some(&path)).insert(key).unwrap();
+        assert!(state_for(false, Some(&path)).contains(key));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

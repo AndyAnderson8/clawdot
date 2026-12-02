@@ -120,6 +120,7 @@ fn bridge_config(f: &Fixture) -> Config {
         token: f.token.clone(),
         read_timeout: Duration::from_secs(20),
         harness: Box::new(ClaudeCode::default()),
+        dry_run: false,
     }
 }
 

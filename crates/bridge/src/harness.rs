@@ -21,9 +21,6 @@ pub struct CommandSpec {
 
 /// Turns a reply into the command that resumes one kind of agent.
 pub trait Harness: std::fmt::Debug + Send + Sync {
-    /// Short name for logs and for `--harness`.
-    fn name(&self) -> &str;
-
     /// The command for this reply.
     ///
     /// # Errors
@@ -77,10 +74,6 @@ impl Default for ClaudeCode {
 }
 
 impl Harness for ClaudeCode {
-    fn name(&self) -> &str {
-        "claude-code"
-    }
-
     fn plan(&self, reply: &Reply) -> Result<CommandSpec, Skip> {
         if reply.kind == ReplyKind::Ack {
             return Err(Skip::Ack);
