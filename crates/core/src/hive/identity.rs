@@ -7,7 +7,7 @@
 
 use crate::store::{JsonStore, StoreError};
 use ring::rand::SystemRandom;
-use ring::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -111,26 +111,12 @@ impl Identity {
     pub fn public_key_hex(&self) -> String {
         to_hex(self.key.public_key().as_ref())
     }
-
-    /// Sign `msg`. Not used by H0 itself; later milestones sign records with it.
-    #[must_use]
-    pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
-        self.key.sign(msg).as_ref().to_vec()
-    }
 }
 
 /// The device id for a public key.
 #[must_use]
 pub fn device_id(public_key: &[u8]) -> String {
     to_hex(&Sha256::digest(public_key))
-}
-
-/// Whether `sig` is a valid Ed25519 signature of `msg` by `public_key`.
-#[must_use]
-pub fn verify(public_key: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-    UnparsedPublicKey::new(&ED25519, public_key)
-        .verify(msg, sig)
-        .is_ok()
 }
 
 fn to_hex(b: &[u8]) -> String {
@@ -181,16 +167,6 @@ mod tests {
         let a = Identity::open(&dir.0).unwrap();
         let pk = from_hex(&a.public_key_hex()).unwrap();
         assert_eq!(a.id(), device_id(&pk));
-    }
-
-    #[test]
-    fn signatures_verify_and_tampering_fails() {
-        let dir = TempDir::new("hive-sig");
-        let a = Identity::open(&dir.0).unwrap();
-        let pk = from_hex(&a.public_key_hex()).unwrap();
-        let sig = a.sign(b"hello");
-        assert!(verify(&pk, b"hello", &sig));
-        assert!(!verify(&pk, b"hellp", &sig));
     }
 
     #[cfg(unix)]

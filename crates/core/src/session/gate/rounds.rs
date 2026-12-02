@@ -1,7 +1,7 @@
 //! The model loop of a turn, as phases of [`Turn`]: what the host reads from the user's own words before any
-//! model is asked, then rounds of asking the model (with the fallback model), and either finishing on its
-//! words or dispatching its calls through the gate and settling what they left. Being a child of the gate
-//! module, it works on the turn's private state; `run_turn_from` sees none of it.
+//! model is asked, then rounds of asking the model, and either finishing on its words or dispatching its
+//! calls through the gate and settling what they left. Being a child of the gate module, it works on the
+//! turn's private state; `run_turn_from` sees none of it.
 
 use super::*;
 
@@ -105,49 +105,41 @@ impl<H: ToolHost> Turn<'_, H> {
         self.settle(dispatched)
     }
 
-    /// Ask the model, and the fallback model if the first fails. `Err` is the finished turn: the user
-    /// cancelled while a request was in flight, or no model answered.
+    /// Ask the model once. `Err` is the finished turn: the user cancelled while the request was in flight, or
+    /// the model did not answer. There is no second model to try (REQ-AST-009 was removed), and the daily
+    /// caps were checked just before, by `limit_before_round`.
     async fn ask_model<B: ChatBackend>(
         &mut self,
         backend: &B,
         tools: &[ToolSpec],
     ) -> Result<Completion, TurnResult> {
         let day = self.day;
-        let mut models = vec![self.cfg.model.clone()];
-        models.extend(self.cfg.fallback_model.clone());
-        let mut last_err = None;
-        for model in models {
-            if self.usage.check(day).is_err() {
-                break;
+        let req = self
+            .conv
+            .request(&self.cfg.model, tools.to_vec(), self.cfg.max_tokens);
+        self.result.model_requests += 1;
+        // A model request in flight is abandoned if the user says stop.
+        let outcome = tokio::select! {
+            r = backend.complete(&req) => Some(r),
+            () = self.ctl.cancel.cancelled() => None,
+        };
+        match outcome {
+            None => {
+                self.usage.record_abandoned(day, &req);
+                Err(self.cancelled(&[], None))
             }
-            let req = self
-                .conv
-                .request(&model, tools.to_vec(), self.cfg.max_tokens);
-            self.result.model_requests += 1;
-            // A model request in flight is abandoned if the user says stop.
-            let outcome = tokio::select! {
-                r = backend.complete(&req) => Some(r),
-                () = self.ctl.cancel.cancelled() => None,
-            };
-            match outcome {
-                None => {
-                    self.usage.record_abandoned(day, &req);
-                    return Err(self.cancelled(&[], None));
-                }
-                Some(Ok(c)) => {
-                    self.usage.record_reply(day, &req, &c);
-                    return Ok(c);
-                }
-                Some(Err(e)) => {
-                    // An answer that was cut off after it began may have been billed (REQ-AST-011).
-                    self.usage.record_failed(day, &req, &e);
-                    last_err = Some(e);
-                }
+            Some(Ok(c)) => {
+                self.usage.record_reply(day, &req, &c);
+                Ok(c)
+            }
+            Some(Err(e)) => {
+                // An answer that was cut off after it began may have been billed (REQ-AST-011).
+                self.usage.record_failed(day, &req, &e);
+                self.result.speech = "Sorry, I couldn't reach the language model.".to_owned();
+                self.result.end = TurnEnd::Failed(e);
+                Err(take(&mut self.result))
             }
         }
-        self.result.speech = "Sorry, I couldn't reach the language model.".to_owned();
-        self.result.end = last_err.map_or(TurnEnd::Limit(LimitReached::Requests), TurnEnd::Failed);
-        Err(take(&mut self.result))
     }
 
     /// End the turn on a reply without calls: its words are the answer.

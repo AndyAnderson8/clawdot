@@ -12,7 +12,7 @@ use crate::audit::{Act, Gate, TurnLog, decision};
 use crate::llm::{ChatRequest, Completion, LlmError, Message, ToolCall, ToolSpec};
 use crate::notes;
 use crate::sched::Ts;
-use crate::usage::{LimitReached, UsageTracker};
+use crate::usage::UsageTracker;
 use serde_json::Value;
 use std::time::Duration;
 

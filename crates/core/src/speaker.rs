@@ -310,7 +310,8 @@ async fn announce_next(v: &Voice, minute: u16, day: i64, llm: Option<&Llm>) {
     }
 }
 
-/// A spoken summary: from the summary model if possible, else the headline and outcome only.
+/// A spoken summary: from the conversation model (`llm.model`) if possible, else the headline and outcome only
+/// (REQ-INB-018).
 pub async fn summarise(llm: &Llm, usage: &mut UsageTracker, day: i64, event: &Event) -> String {
     let cfg = SummaryConfig::default();
     if let Some(spoken) = short_announcement(event) {
@@ -319,11 +320,7 @@ pub async fn summarise(llm: &Llm, usage: &mut UsageTracker, day: i64, event: &Ev
     if usage.check(day).is_ok() {
         let (system, user) = summary_prompt(event, &cfg);
         let req = ChatRequest {
-            model: llm
-                .cfg
-                .summary_model
-                .clone()
-                .unwrap_or_else(|| llm.cfg.model.clone()),
+            model: llm.cfg.model.clone(),
             messages: vec![Message::system(system), Message::user(user)],
             tools: Vec::new(),
             max_tokens: 120,

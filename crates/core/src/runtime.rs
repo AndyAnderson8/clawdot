@@ -66,26 +66,6 @@ pub struct Llm {
     pub(crate) cfg: TurnConfig,
 }
 
-/// The turn settings: the defaults of REQ-AST-019 lowered or switched by the `agent` section.
-pub fn agent_turn_config(
-    model: &str,
-    fallback: Option<&str>,
-    summary: Option<&str>,
-    max_tokens: u32,
-    agent: &AgentConfig,
-) -> TurnConfig {
-    with_agent(
-        TurnConfig {
-            model: model.to_owned(),
-            fallback_model: fallback.map(str::to_owned),
-            max_tokens,
-            summary_model: Some(summary.unwrap_or(model).to_owned()),
-            ..TurnConfig::default()
-        },
-        agent,
-    )
-}
-
 /// `cfg` with the limits and speech switches the `agent` settings give (the defaults where they say nothing).
 pub fn with_agent(cfg: TurnConfig, agent: &AgentConfig) -> TurnConfig {
     let d = TurnConfig::default();
@@ -121,9 +101,17 @@ pub fn build_llm(
         .get(crate::secrets::LLM_KEY)
         .unwrap_or_else(|| env.get(key_env).unwrap_or_default());
     let backend = Arc::new(HttpBackend::new(url, &key, Duration::from_secs(30))?);
+    // The turn settings: the defaults of REQ-AST-019 lowered or switched by the `agent` section. One model
+    // answers every round and every summary; there is no backup or separate summary model (REQ-AST-009,
+    // removed).
+    let cfg = TurnConfig {
+        model: model.to_owned(),
+        max_tokens,
+        ..TurnConfig::default()
+    };
     Ok(Some(Llm {
         backend,
-        cfg: agent_turn_config(model, None, None, max_tokens, agent),
+        cfg: with_agent(cfg, agent),
     }))
 }
 

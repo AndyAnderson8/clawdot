@@ -7,7 +7,6 @@ import {
   NO_FILTERS,
   outcome,
   relaxWarning,
-  tierChoice,
   tierLabel,
   triggerLabel,
 } from "../../src/activity.ts";
@@ -80,6 +79,4 @@ test("relaxing a tool asks first, raising it does not", () => {
   assert.ok(relaxWarning("set_light", "costly", "read_only"));
   assert.equal(relaxWarning("set_light", "reversible", "costly"), "");
   assert.equal(relaxWarning("set_light", "costly", "costly"), "");
-  assert.equal(tierChoice("costly"), "Asks you out loud first");
-  assert.equal(tierChoice("odd"), "odd");
 });

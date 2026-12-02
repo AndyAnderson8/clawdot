@@ -72,7 +72,12 @@ function Problems(): JSX.Element {
             value={query}
             onInput={(e) => setQuery(e.currentTarget.value)}
           />
-          <select id="loglevel" aria-label="Show" value={level} onChange={(e) => setLevel(e.currentTarget.value)}>
+          <select
+            id="loglevel"
+            aria-label="Problems to show"
+            value={level}
+            onChange={(e) => setLevel(e.currentTarget.value)}
+          >
             {LEVELS.map(([v, t]) => (
               <option key={v} value={v}>
                 {t}

@@ -10,7 +10,8 @@ use crate::inbox::summary::{details_text, status_sentence};
 use crate::lang::Language;
 use crate::media::{Action as MediaAction, MediaError, Player, Station};
 use crate::sched::{
-    Clock, Fired, Kind, Scheduler, Ts, Zone, civil_from_days, days, next_occurrence, weekday,
+    Clock, Fired, Kind, SchedError, Scheduler, Ts, Zone, civil_from_days, days, next_occurrence,
+    weekday,
 };
 use crate::store::JsonStore;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -207,7 +208,18 @@ pub struct Assistant {
     core: Option<Arc<Core>>,
     player: Player,
     effects: Vec<Effect>,
+    /// The alarm or timer that rang last, with the monotonic second it rang, until it is snoozed or stopped. While
+    /// it is ringing (see [`RINGING_SECS`]) "snooze" means it rather than the open agent event (REQ-TMR-004).
+    ringing: Option<(Fired, i64)>,
 }
+
+/// How long after an alarm or timer rings "snooze" snoozes it (REQ-TMR-004). The line is said once rather than
+/// looped, so this window stands for "while it is ringing". It is the grace period of REQ-TMR-002, after which a
+/// line that waited for a speaker is said as missed (REQ-TMR-015) and there is nothing left to snooze.
+pub const RINGING_SECS: i64 = crate::sched::MISSED_GRACE_SECS;
+
+/// How long a snooze lasts when the user names no length.
+const SNOOZE_DEFAULT_SECS: i64 = 600;
 
 impl std::fmt::Debug for Assistant {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -257,6 +269,7 @@ impl Assistant {
             core,
             player: Player::new(lang, Vec::new()),
             effects: Vec::new(),
+            ringing: None,
         }
     }
 
@@ -349,9 +362,17 @@ impl Assistant {
             .take()
     }
 
-    /// Collect everything due now; persists if anything fired.
+    /// Collect everything due now; persists if anything fired. The last alarm or timer that rings on time is
+    /// remembered as ringing, so "snooze" can mean it (REQ-TMR-004); one said as missed does not ring.
     pub fn tick(&mut self) -> Vec<Fired> {
         let fired = self.sched.take_due(&*self.clock, &*self.zone);
+        if let Some(f) = fired
+            .iter()
+            .rev()
+            .find(|f| !f.missed && matches!(f.kind, Kind::Alarm | Kind::Timer))
+        {
+            self.ringing = Some((f.clone(), self.clock.monotonic_secs()));
+        }
         if !fired.is_empty() {
             // Nothing was promised to anyone about this save: a failure is in the log, and must not leak into the
             // reply to someone else's request.
@@ -401,13 +422,35 @@ impl Assistant {
         self.zone.local_day(self.clock.now())
     }
 
-    /// Ring again later.
-    pub fn snooze_fired(&mut self, fired: &Fired, secs: i64) -> bool {
-        let ok = self.sched.snooze(&*self.clock, fired, secs).is_ok();
-        if ok {
-            self.save();
+    /// "Snooze" while an alarm or timer is ringing (REQ-TMR-004): it rings again, with its label, after the length
+    /// the user named or ten minutes. A snooze is a countdown on the monotonic clock (REQ-TMR-002). `None` when
+    /// nothing is ringing, so the words keep their inbox meaning. A length outside 1 minute to 1 hour is refused
+    /// and the alarm stays ringing, so the user can say it again with another length.
+    fn snooze_ringing(&mut self, m: &Match) -> Option<Outcome> {
+        let mono = self.clock.monotonic_secs();
+        let (fired, rang_at) = self
+            .ringing
+            .take_if(|(_, at)| mono.saturating_sub(*at) <= RINGING_SECS)?;
+        let secs = m.duration("duration").unwrap_or(SNOOZE_DEFAULT_SECS);
+        match self.sched.snooze(&*self.clock, &fired, secs) {
+            Ok(_) => {
+                self.save();
+                let what = if fired.kind == Kind::Timer {
+                    "timer"
+                } else {
+                    "alarm"
+                };
+                Outcome::say(format!(
+                    "Okay, I'll ring the {what} again in {}.",
+                    format_duration(self.lang, secs)
+                ))
+            }
+            Err(SchedError::InvalidTime) => {
+                self.ringing = Some((fired, rang_at));
+                Outcome::say("Sorry, I can snooze for 1 minute to 1 hour.")
+            }
+            Err(e) => Outcome::say(format!("Sorry, {e}.")),
         }
-        ok
     }
 
     fn resolve(&self, t: Time, now: Ts, mask: u8) -> Option<(u8, u8, Ts)> {
@@ -428,6 +471,8 @@ impl Assistant {
         match m.intent {
             Intent::Stop => {
                 self.player.stop();
+                // Stopped, the alarm no longer rings: a later "snooze" is about the agent event again.
+                self.ringing = None;
                 Outcome::effect("", Effect::StopPlayback)
             }
             Intent::MediaPlay => self.media_play(&m),
@@ -463,7 +508,8 @@ impl Assistant {
             Intent::InboxStatus => self.inbox_status(),
             Intent::InboxDetails => self.inbox_details(),
             Intent::InboxDismiss => self.inbox_dismiss(),
-            Intent::InboxSnooze => self.inbox_snooze(&m),
+            // A ringing alarm or timer first (REQ-TMR-004), else the open agent event (REQ-INB-007).
+            Intent::InboxSnooze => self.snooze_ringing(&m).or_else(|| self.inbox_snooze(&m)),
             Intent::InboxAck => self.inbox_ack(),
             Intent::InboxInstruct => self.inbox_instruct(&m),
         }
@@ -665,12 +711,13 @@ impl Assistant {
         Outcome::say(details_text(&core.current_event()?))
     }
 
-    fn inbox_dismiss(&self) -> Option<Outcome> {
+    fn inbox_dismiss(&mut self) -> Option<Outcome> {
         let core = self.core.clone()?;
         if core.dismiss_current() {
             Outcome::say("Dismissed.")
         } else {
             // Nothing open: treat it as "stop" so it still silences a ringing alarm.
+            self.ringing = None;
             Outcome::effect("", Effect::StopPlayback)
         }
     }

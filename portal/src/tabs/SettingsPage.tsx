@@ -352,6 +352,7 @@ function VoiceSection(props: { s: SettingsData }): JSX.Element {
             <SavedKey
               id="speech"
               label="Key"
+              named="speech key"
               what={
                 own
                   ? "From your account with the service. It is kept on this device; only its first and last few characters are shown."
@@ -437,6 +438,7 @@ function VoiceSection(props: { s: SettingsData }): JSX.Element {
             <SavedKey
               id="realtime"
               label="Key"
+              named="realtime key"
               what="From your account with the realtime service. It is kept on this device; only its first and last few characters are shown."
               path="/api/realtime/key"
               hint={rt?.key_hint}

@@ -111,7 +111,7 @@ function Hook(props: { e: Endpoint; open: boolean; setOpen: (v: boolean) => void
       </Dialog>
       <code>{url}</code>
       <div class="acts">
-        <CopyButton text={url} label="Copy address" />
+        <CopyButton text={url} label="Copy address" name={"Copy address for " + e.name} />
         <button class="plain" type="button" aria-label={"New token for " + e.name} onClick={rotate}>
           New token
         </button>
@@ -125,7 +125,7 @@ function Hook(props: { e: Endpoint; open: boolean; setOpen: (v: boolean) => void
           <>
             <p>Your token (shown once, copy it now):</p>
             <code class="token">{tok}</code>
-            <CopyButton text={tok} label="Copy token" />
+            <CopyButton text={tok} label="Copy token" name={"Copy token for " + e.name} />
           </>
         ) : (
           <p class="mut">
@@ -137,7 +137,7 @@ function Hook(props: { e: Endpoint; open: boolean; setOpen: (v: boolean) => void
           <div key={title}>
             <h3>{title}</h3>
             <pre>{text}</pre>
-            <CopyButton text={text} />
+            <CopyButton text={text} name={"Copy " + title + " for " + e.name} />
           </div>
         ))}
       </details>

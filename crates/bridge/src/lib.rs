@@ -29,6 +29,8 @@ pub struct Config {
     pub read_timeout: Duration,
     /// How a reply resumes the agent.
     pub harness: Box<dyn Harness>,
+    /// `--dry-run`: acknowledge nothing, so the speaker keeps every reply pending for the real bridge.
+    pub dry_run: bool,
 }
 
 /// Runs a command. Swapped for a fake in tests and for a printer with `--dry-run`.
@@ -77,6 +79,18 @@ pub enum Handling {
     CouldNotStart,
 }
 
+/// What to log about acknowledging reply `id`, if anything: an I/O error, or an answer other than 2xx (such as
+/// 401 after the token was rotated, or 404 for a reply the speaker no longer has).
+fn ack_problem(id: u64, result: io::Result<u16>) -> Option<String> {
+    match result {
+        Ok(status) if (200..300).contains(&status) => None,
+        Ok(status) => Some(format!(
+            "the speaker answered HTTP {status} to the acknowledgement of reply {id}"
+        )),
+        Err(e) => Some(format!("could not acknowledge reply {id}: {e}")),
+    }
+}
+
 /// Handle one reply: de-duplicate, run, record, acknowledge.
 ///
 /// A command that cannot even be started is *not* recorded or acknowledged, so the reply comes back on
@@ -90,11 +104,8 @@ pub fn handle_reply(
     ack: &mut dyn FnMut(u64) -> io::Result<u16>,
 ) -> Handling {
     let confirm = |ack: &mut dyn FnMut(u64) -> io::Result<u16>| {
-        if let Err(e) = ack(reply.id) {
-            eprintln!(
-                "clawdot-bridge: could not acknowledge reply {}: {e}",
-                reply.id
-            );
+        if let Some(problem) = ack_problem(reply.id, ack(reply.id)) {
+            eprintln!("clawdot-bridge: {problem}");
         }
     };
     let key = state::Key::of(reply);
@@ -156,7 +167,13 @@ pub fn stream_once(
         &cfg.token,
         cfg.read_timeout,
         &mut |reply| {
-            let mut ack = |id: u64| client::ack(&url, &endpoint, &token, id);
+            let mut ack = |id: u64| {
+                if cfg.dry_run {
+                    Ok(204) // nothing is consumed: the replies stay pending on the speaker
+                } else {
+                    client::ack(&url, &endpoint, &token, id)
+                }
+            };
             let result = handle_reply(&*cfg.harness, handled, runner, &reply, &mut ack);
             println!("clawdot-bridge: reply {} -> {result:?}", reply.id);
             count += 1;
@@ -320,5 +337,105 @@ mod tests {
         );
         assert_eq!((out, acked), (Handling::Skipped(Skip::BadSession), vec![5]));
         assert!(run.ran.is_empty());
+    }
+
+    #[test]
+    fn an_acknowledgement_the_speaker_refuses_is_reported() {
+        assert_eq!(ack_problem(1, Ok(204)), None);
+        assert_eq!(ack_problem(1, Ok(200)), None);
+        for status in [401, 404, 500] {
+            let m = ack_problem(9, Ok(status)).unwrap();
+            assert!(
+                m.contains(&status.to_string()) && m.contains("reply 9"),
+                "{m}"
+            );
+        }
+        let e = io::Error::new(io::ErrorKind::ConnectionRefused, "refused");
+        assert!(ack_problem(9, Err(e)).unwrap().contains("refused"));
+    }
+
+    /// A speaker on the loopback address: one reply on the stream, then `acks` acknowledgement requests answered.
+    /// Returns its address and, once the bridge is done, the listener and the request lines it served.
+    fn speaker(
+        acks: usize,
+    ) -> (
+        Url,
+        std::thread::JoinHandle<(std::net::TcpListener, Vec<String>)>,
+    ) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            base: String::new(),
+        };
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for i in 0..=acks {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut head = io::BufReader::new(conn.try_clone().unwrap());
+                let mut line = String::new();
+                head.read_line(&mut line).unwrap();
+                seen.push(line.trim_end().to_owned());
+                while !line.trim().is_empty() {
+                    line.clear();
+                    head.read_line(&mut line).unwrap();
+                }
+                let answer = if i == 0 {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: reply\ndata: \
+                     {\"id\":7,\"endpoint\":\"e\",\"event_id\":1,\"session_ref\":\"s1\",\"kind\":\"instruct\",\
+                     \"text\":\"go\",\"created_at\":0}\n\n"
+                } else {
+                    "HTTP/1.1 204 No Content\r\n\r\n"
+                };
+                conn.write_all(answer.as_bytes()).unwrap();
+            }
+            (listener, seen)
+        });
+        (url, server)
+    }
+
+    fn config(url: Url, dry_run: bool) -> Config {
+        Config {
+            url,
+            endpoint: "e".into(),
+            token: "t".into(),
+            read_timeout: Duration::from_secs(5),
+            harness: Box::new(ClaudeCode::default()),
+            dry_run,
+        }
+    }
+
+    #[test]
+    fn a_dry_run_acknowledges_nothing_so_the_replies_stay_pending() {
+        let (url, server) = speaker(0);
+        let (mut h, mut run) = (state::Handled::in_memory(), FakeRunner::ok(0));
+        let n = stream_once(&config(url, true), &mut h, &mut run, None).unwrap();
+        assert_eq!((n, run.ran.len()), (1, 1));
+        let (listener, seen) = server.join().unwrap();
+        assert_eq!(seen, ["GET /bridge/e/replies HTTP/1.1"]);
+        listener.set_nonblocking(true).unwrap();
+        assert!(
+            listener.accept().is_err(),
+            "no acknowledgement was attempted"
+        );
+    }
+
+    #[test]
+    fn a_real_run_acknowledges_what_it_ran() {
+        let (url, server) = speaker(1);
+        let (mut h, mut run) = (state::Handled::in_memory(), FakeRunner::ok(0));
+        let n = stream_once(&config(url, false), &mut h, &mut run, None).unwrap();
+        assert_eq!((n, run.ran.len()), (1, 1));
+        let (listener, seen) = server.join().unwrap();
+        assert_eq!(
+            seen,
+            [
+                "GET /bridge/e/replies HTTP/1.1",
+                "POST /bridge/e/replies/7/ack HTTP/1.1"
+            ]
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
     }
 }

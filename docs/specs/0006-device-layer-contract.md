@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft |
-| **Version** | 0.6 |
+| **Version** | 0.61 |
 | **Author(s)** | Maintainer direction, drafted by an agent |
 | **Created** | 2026-11-09 |
 | **Related** | [ADR-0015](../adr/0015-own-the-device-layer.md) (Proposed), [ADR-0012](../adr/0012-board-support-layer.md), [0001](0001-product-requirements.md) (REQ-BRD, REQ-VOI-013..019), [0002](0002-resource-budget.md), [0003](0003-satellite-protocol.md), [R-11](../research/11-wake-word-spike.md), [R-07](../research/07-echo-dot-gen2-hardware.md) |
@@ -44,7 +44,7 @@ IDs are stable. Priorities are MoSCoW; "Ver" is Test, Inspection, Analysis or De
 |---|---|---|---|---|
 | REQ-DEV-001 | The device daemon MUST run unchanged on every supported board. All per-device differences MUST be in the board file or the image recipe; the daemon MUST contain no code path selected by a board name. | Must | B2 | T/I |
 | REQ-DEV-002 | The daemon MUST implement the satellite protocol (0003) natively, and its `hello` MUST declare every capability it has and none it lacks. | Must | B2 | T |
-| REQ-DEV-003 | Audio in MUST yield 16 kHz 16-bit mono PCM in 20 ms frames (REQ-SAT-004, REQ-VOI-013); the board file's channel map selects or mixes the microphone channels and identifies the echo-reference channels. Audio out MUST accept PCM (REQ-SAT-005) with `start`, `stop`, `volume` and `duck`. Backends MUST report device loss, a missing tool, end of input and a stall as distinct errors, never as silence (REQ-VOI-013). | Must | B2 | T |
+| REQ-DEV-003 | Audio in MUST yield 16 kHz 16-bit mono PCM in 20 ms frames (REQ-SAT-004, REQ-VOI-013); where the device delivers several channels, a channel map in the board file selects or mixes the microphone channels and identifies the echo-reference channels (it joins the schema with the backend that applies it; the `default` and `command` backends deliver one channel). Audio out MUST accept PCM (REQ-SAT-005) with `start`, `stop`, `volume` and `duck`. Backends MUST report device loss, a missing tool, end of input and a stall as distinct errors, never as silence (REQ-VOI-013). | Must | B2 | T |
 | REQ-DEV-004 | The logical LED state set is fixed and versioned (section 5.2). The daemon MUST ignore an unknown state, MUST treat a state with no mapping as a no-op, and every state MUST have a documented equivalent on a board with no LEDs (section 5.2). | Must | B2 | T |
 | REQ-DEV-005 | Stop and cancel MUST work without the wake word, from a button gesture where the board has a button and from the protocol (`clawdot.stop-playback`, and a cancel of the turn) always. The daemon MUST act locally first (silence the speaker, end capture) and tell the core afterwards, and MUST do so while the core is unreachable. | Must | B2 | T |
 | REQ-DEV-006 | Quiet-hours settings MUST be applied locally: LED brightness ceiling, speaker volume ceiling and deferral of unsolicited announcements, even when the core is unreachable. Settings arrive from the core and are kept on the device; with none received the daemon applies no quiet hours. **Partly met:** the daemon applies the LED level (the board's `leds.quiet_brightness_pct`) and the volume ceiling on the device; it does not defer announcements, because the core sends them as ordinary reply audio that the device cannot tell from an answer (section 8). Until the wire marks unsolicited audio, the core holds announcements. Settings come from `--quiet`, not from the core yet. | Must | B2 | T |
@@ -57,10 +57,10 @@ IDs are stable. Priorities are MoSCoW; "Ver" is Test, Inspection, Analysis or De
 | REQ-DEV-013 | Every capability MUST be declared present or absent. For each absent Required capability the daemon MUST provide the documented equivalent in section 5; for each absent Optional capability it MUST do nothing and never report it present. | Must | B2 | T |
 | REQ-DEV-014 | Local feedback tones (wake acknowledge, error, timer, inbox chime) MUST be played by the daemon itself, without a round trip to the core, so feedback works on a slow link. Tones are built in; no tone file is read from the network. | Must | B2 | T |
 | REQ-DEV-015 | A board MUST report its mute kind as `none`, `software` or `hardware`. The daemon MUST offer software mute on every board, MUST NOT stream or process microphone audio while muted, and MUST NOT state or imply a disconnected microphone unless the board file declares `hardware` (REQ-BRD-008). | Must | B2 | T |
-| REQ-DEV-016 | Ducking: while the agent speaks, the daemon MUST lower other audio it controls by the configured level and restore it afterwards, including when the reply is stopped or fails. A board that cannot duck other sources MUST declare `duck.kind = none` and the daemon MUST pause those sources instead (section 5.1). | Must | B2 | T |
+| REQ-DEV-016 | Ducking: while the agent speaks, the daemon MUST lower other audio it controls and restore it afterwards, including when the reply is stopped or fails. Where other sources cannot be ducked, the daemon MUST declare that ducking absent and pause those sources instead (section 5.1). **Not built:** the daemon plays one sound at a time (no tone over a reply) and controls no other audio, so nothing calls the `duck` hook of audio out (REQ-DEV-003) and both kinds of ducking are declared absent with their equivalents. The level, and any board-file setting for it, arrive with the code that uses them. | Must | B2 | T |
 | REQ-DEV-017 | Push-to-talk MUST be available on every board as a turn source: a button where one exists, otherwise the protocol or portal. Wake-word detection MUST sit behind the `WakeEngine` seam of section 7 so an engine can be added or replaced without changing the loop. Where `features.on_device_wake` is false, wake detection is core-side (REQ-SAT-013). | Must | B2 | T |
 | REQ-DEV-018 | The daemon MUST report clock trust (`unset`, `unverified`, `synced`, REQ-BRD-010) in its status and MUST NOT fire a timer locally on an untrusted clock (REQ-TMR-009). | Should | B5 | T |
-| REQ-DEV-019 | The daemon MUST NOT log secrets or audio (REQ-SEC-003) and MUST refuse to read or write any path in the board file's `takeover.forbidden` list or containing a `..` segment. | Must | B2 | T |
+| REQ-DEV-019 | The daemon MUST NOT log secrets or audio (REQ-SEC-003) and MUST refuse to read or write any path in the board file's `takeover.forbidden` list or containing a `..` segment. Every path is taken in its one plain spelling (no empty or `.` segment either), so a forbidden path cannot be reached by writing it another way, and a board file that itself names a forbidden path (a button's input device, the Wi-Fi control directory) MUST be refused at load. | Must | B2 | T |
 | REQ-DEV-020 | The daemon's queues MUST be bounded and drop the oldest event on overflow (REQ-BRD-016, REQ-NFR-110). On disconnect it MUST keep serving local functions (stop, mute, quiet hours, LEDs, tones) and reconnect with backoff (REQ-SAT-008). | Must | B2 | T |
 | REQ-DEV-021 | The daemon's default build MUST NOT link C code. Echo cancellation or wake-word code in C is allowed only inside one isolated optional crate that is not part of the default build, with its size and memory cost and licence recorded (ADR-0015 point 6). | Must | B2 | I |
 | REQ-DEV-022 | The daemon MUST fit the resource profile of section 6.2 on the reference board; the figures are measured at B3 and recorded in the traceability document. | Must | B3 | T/A |
@@ -96,8 +96,8 @@ A **capability** is declared by the board file (hardware) or by the daemon build
 | Mute | Required (kind may be `none`) | `mute.kind` | Software mute from the portal or the protocol (REQ-DEV-015); the status says `software` |
 | Stop and cancel without wake word | Required | a `stop` action on a button; the protocol always | The portal Stop control and `clawdot.stop-playback` from the core, acted on locally first. A board with no button documents this as its stop path |
 | Follow-up listening | Should | daemon (core-driven) | Wake word or push-to-talk again for each turn |
-| Ducking of the daemon's own audio | Required | `audio.playback.duck` | `software` ducking scales the daemon's own audio |
-| Ducking of other sources | Optional | `duck.kind = mixer` | Pause the other source while the agent speaks, resume after |
+| Ducking of the daemon's own audio | Required | daemon (not built: nothing calls `duck` yet, REQ-DEV-016) | One sound at a time: no tone plays over a reply, so none of the daemon's own audio is under the assistant's voice |
+| Ducking of other sources | Optional | daemon, with a mixer (not built) | Pause the other source while the agent speaks, resume after |
 | Quiet hours hook | Required | daemon | n/a: LED ceiling needs LEDs, the volume ceiling and announcement deferral need nothing |
 | Wake word on device | Optional | `features.on_device_wake` | Core-side detection on the uplink stream (REQ-SAT-013), or push-to-talk |
 | Echo cancellation | Optional | `features.aec` | Half-duplex: the microphone is closed while the assistant speaks (REQ-VOI-012); barge-in stays off (REQ-VOI-005) |
@@ -144,12 +144,12 @@ Free Connect receivers rely on unofficial access to Spotify, which may breach it
 
 ### 6.1 Supported boards
 
-A board is supported by the daemon only if all of these hold, and the board file's `hardware` section states them:
+A board is supported by the daemon only if all of these hold; the board file's `hardware` section states the RAM, microphones and speakers:
 
 | Item | Minimum | Notes |
 |---|---|---|
 | Operating system | Linux | Kernel with ALSA and `evdev` where buttons exist |
-| CPU architecture | armv7, aarch64, x86_64 (riscv64 accepted by the file, not built) | 32-bit ARM is the reference (Echo Dot 2) |
+| CPU architecture | armv7, aarch64, x86_64 (riscv64 not built) | 32-bit ARM is the reference (Echo Dot 2). The daemon binary is built for the board's architecture, so the board file does not state it |
 | RAM | 256 MB total | The Dot has 512 MB with about 290 MB free beside the stock stack; the base OS plus the daemon must fit the budget of [0002](0002-resource-budget.md) |
 | Microphone | at least 1 | More improve wake word and AEC; they are not required |
 | Speaker | at least 1 | |
@@ -216,7 +216,8 @@ The format is defined by [`schemas/board/board-1.schema.json`](../../schemas/boa
 
 - Closed objects: an unknown key is an error naming the key. The loader reports the first problem as a dotted path (`audio.capture.rate`).
 - Versioned by the `schema` integer and the schema file name. A breaking change makes `board-2.schema.json`; a loader refuses a version it does not know.
-- Data only (REQ-DEV-008): program arguments are arrays of fixed text, with no placeholder except `{nn}` in an LED pattern name; paths are absolute and contain no `..`.
+- Data only (REQ-DEV-008): program arguments are arrays of fixed text, with no placeholder except `{nn}` in an LED pattern name; paths are absolute, in one plain spelling (no empty, `.` or `..` segment).
+- Only what the daemon reads: a setting joins the schema with the code that uses it, so a key in a board file is never there for show.
 - Board files are JSON because the configuration and ADR-0012 chose JSON; the cost is no comments, so notes live in `description` and in [board-support](../architecture/board-support.md).
 
 ## 11. Open questions
@@ -238,3 +239,4 @@ The format is defined by [`schemas/board/board-1.schema.json`](../../schemas/boa
 | 0.4 | 2026-11-09 | REQ-DEV-031: the administrator reset gesture (hold the action button for 10 seconds, or `admin` in the desktop console), with the wire messages of spec 0003 0.3.3. |
 | 0.5 | 2026-11-11 | REQ-DEV-032..037: the image recipe and installer (no Amazon or vendor files, proprietary files read from the unit, verified backups and dry run, safe kernel and boot-image updates, GPL source and licence manifest), from [R-12](../research/12-own-linux-layer.md). |
 | 0.6 | 2026-11-13 | REQ-DEV-006 is partly met: the LED and volume ceilings are applied on the device; deferral of announcements is not, because the device cannot tell an announcement from a reply until the wire marks unsolicited audio. |
+| 0.61 | 2026-12-02 | Board-file fields nothing read are removed from schema 1 (`detect`, `hardware.arch`, the capture channel map, `volume_control`, `duck`, `mixer_routes`, `leds.count`, `leds.frame`, `mute.state_file`, `takeover.stop`); each returns with the code that uses it (REQ-DEV-003, sections 6.1 and 10). REQ-DEV-016 and section 5.1: ducking is declared absent, because nothing calls it; the equivalent of ducking the daemon's own audio is one sound at a time. REQ-DEV-019: a path has one spelling (no empty or `.` segment either), and a board file may not name a path it forbids. |

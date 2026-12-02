@@ -63,7 +63,12 @@ function Source(props: { s: McpServer }) {
                   <div class="tooldesc">{t.reason_text}</div>
                   <pre class="skilltext">{t.description || "It gives no description."}</pre>
                   {t.arguments.length ? <div class="tooldesc">It takes: {t.arguments.join(", ")}</div> : null}
-                  <button class="plain small" type="button" onClick={() => void accept(t.name)}>
+                  <button
+                    class="plain small"
+                    type="button"
+                    aria-label={"Accept this tool, " + t.name}
+                    onClick={() => void accept(t.name)}
+                  >
                     Accept this tool
                   </button>
                 </li>
@@ -123,13 +128,31 @@ function AddSource(props: { open: boolean; onClose: () => void }) {
     const ok = await change("POST", "/api/connections", def(), "");
     if (ok) {
       // Every tool comes in; the ones left unticked are switched off.
+      let stayedOn = 0;
       for (const t of off) {
-        await attempt(async () => {
+        const done = await attempt(async () => {
           await api("POST", "/api/tools/" + enc(t) + "/enabled", { enabled: false });
+          return true;
         });
+        if (!done) stayedOn++;
       }
       await loadExt();
-      say(found ? "Added. " + (found.length - off.length) + " of its " + found.length + " tools are on." : "Added.");
+      const on = found ? found.length - off.length + stayedOn : 0;
+      if (!found) say("Added.");
+      else if (!stayedOn) say("Added. " + on + " of its " + found.length + " tools are on.");
+      else
+        say(
+          "Added, but " +
+            (stayedOn === 1 ? "one tool" : stayedOn + " tools") +
+            " you unticked could not be turned off, so " +
+            on +
+            " of its " +
+            found.length +
+            " tools are on. Turn " +
+            (stayedOn === 1 ? "it" : "them") +
+            " off in the tool list.",
+          true,
+        );
       setName("");
       setUrl("");
       setTokenVar("");

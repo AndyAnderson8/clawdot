@@ -133,9 +133,10 @@ async fn an_installed_update_asks_for_an_orderly_stop_instead_of_exiting() {
     u.check().await.unwrap();
     let release = u.lock().latest.clone().unwrap();
     u.apply(&release).await.unwrap();
+    // REQ-UPD-007: 75, not 0, so a supervisor that restarts only on failure starts the new version.
     assert_eq!(
         asked.load(AtomicOrdering::SeqCst),
-        0,
+        EXIT_RESTART,
         "the hook was called with the exit code"
     );
     assert_eq!(std::fs::read(&exe).unwrap(), b"new program");

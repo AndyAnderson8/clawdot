@@ -75,39 +75,15 @@ pub const LED_STATES: [&str; 14] = [
     "setup",
 ];
 
-/// Processor architecture of the board.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arch {
-    /// 32-bit ARM.
-    Armv7,
-    /// 64-bit ARM.
-    Aarch64,
-    /// x86-64.
-    X86_64,
-    /// 64-bit RISC-V.
-    Riscv64,
-}
-
 /// The minimum-contract facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hardware {
-    /// Architecture.
-    pub arch: Arch,
     /// Total RAM in megabytes.
     pub ram_mb: u64,
     /// Number of microphones.
     pub microphones: u64,
     /// Number of speakers.
     pub speakers: u64,
-}
-
-/// A file that must contain a value for the board to be detected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DetectFile {
-    /// Absolute path.
-    pub path: String,
-    /// Required content (the start of the file).
-    pub equals: String,
 }
 
 /// How audio is reached.
@@ -147,21 +123,6 @@ pub struct Capture {
     pub format: PcmFormat,
     /// Channels captured.
     pub channels: u32,
-    /// Channels that are microphones.
-    pub mic_channels: Vec<u32>,
-    /// Channels that carry the playback reference.
-    pub reference_channels: Vec<u32>,
-}
-
-/// How software lowers other audio.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DuckKind {
-    /// Cannot duck.
-    None,
-    /// Scale the daemon's own audio.
-    Software,
-    /// Lower the whole output through the mixer.
-    Mixer,
 }
 
 /// Speaker side of the audio description.
@@ -179,21 +140,6 @@ pub struct Playback {
     pub format: PcmFormat,
     /// Channels played.
     pub channels: u32,
-    /// Mixer control that sets the volume.
-    pub volume_control: Option<String>,
-    /// Ducking kind.
-    pub duck: DuckKind,
-    /// Ducked level, percent of normal.
-    pub duck_level_pct: u8,
-}
-
-/// A mixer control set at start.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MixerRoute {
-    /// Control name.
-    pub control: String,
-    /// Value to set.
-    pub value: String,
 }
 
 /// Audio section.
@@ -203,8 +149,6 @@ pub struct AudioSpec {
     pub capture: Capture,
     /// Speaker.
     pub playback: Playback,
-    /// Mixer routes applied in order.
-    pub mixer_routes: Vec<MixerRoute>,
 }
 
 /// Where a button's raw events come from.
@@ -266,16 +210,12 @@ pub enum LedDriverKind {
 pub struct LedSpec {
     /// Driver.
     pub driver: LedDriverKind,
-    /// Number of LEDs.
-    pub count: Option<u32>,
     /// Normal brightness.
     pub brightness_pct: u8,
     /// Brightness in quiet hours.
     pub quiet_brightness_pct: u8,
     /// Logical state to pattern name.
     pub states: Vec<(String, String)>,
-    /// Frame writer description, when `driver = frame`.
-    pub frame: Option<(String, String)>,
 }
 
 /// What kind of microphone mute the board has.
@@ -294,8 +234,6 @@ pub enum MuteKind {
 pub struct MuteSpec {
     /// Kind.
     pub kind: MuteKind,
-    /// File that shows the state.
-    pub state_file: Option<String>,
 }
 
 /// Features beyond the required set.
@@ -343,8 +281,6 @@ pub struct ClockSpec {
 /// Takeover section.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Takeover {
-    /// Services to stop.
-    pub stop: Vec<String>,
     /// Paths never to touch.
     pub forbidden: Vec<String>,
 }
@@ -358,8 +294,6 @@ pub struct BoardFile {
     pub description: String,
     /// Minimum-contract facts.
     pub hardware: Hardware,
-    /// Detection fingerprints.
-    pub detect: Vec<DetectFile>,
     /// Audio.
     pub audio: AudioSpec,
     /// Buttons.
@@ -496,15 +430,20 @@ pub fn is_token(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || " _.:+/@=,-".contains(c))
 }
 
-/// An absolute path of safe characters with no `..` segment.
+/// An absolute path of safe characters in its one plain spelling: no empty segment (`//` or a trailing `/`), no
+/// `.` segment and no `..` segment. The forbidden list is compared as text (REQ-DEV-019), so a path that could be
+/// spelled two ways (`/a//b` and `/a/b` name the same file) would let a second spelling past it; refusing every
+/// spelling but the plain one closes that.
 #[must_use]
 pub fn is_safe_path(s: &str) -> bool {
     s.len() >= 2
         && s.len() <= 256
-        && s.starts_with('/')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_.:@+/=-".contains(c))
-        && !s.split('/').any(|seg| seg == "..")
+        && s.strip_prefix('/').is_some_and(|rest| {
+            rest.split('/')
+                .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+        })
 }
 
 fn token(v: &Value, key: &str) -> Res<String> {
@@ -526,7 +465,7 @@ fn path(v: &Value, key: &str) -> Res<String> {
     } else {
         err(
             key,
-            "must be an absolute path of letters, digits and . _ : @ + / = - with no `..` segment",
+            "must be an absolute path of letters, digits and . _ : @ + / = - with no empty, `.` or `..` segment (no `//`, `/./`, `/../` or trailing `/`)",
         )
     }
 }
@@ -600,25 +539,6 @@ fn rate(v: &Value, key: &str) -> Res<u32> {
     }
 }
 
-fn channel_list(v: &Value, key: &str, min: usize, max: usize, channels: u32) -> Res<Vec<u32>> {
-    let mut out = Vec::new();
-    for (i, x) in array(v, key, min, max)?.iter().enumerate() {
-        let k = format!("{key}[{i}]");
-        let n = int(x, &k, 0, 15)? as u32;
-        if n >= channels {
-            return err(
-                &k,
-                format!("channel {n} does not exist (channels is {channels})"),
-            );
-        }
-        if out.contains(&n) {
-            return err(&k, format!("channel {n} is listed twice"));
-        }
-        out.push(n);
-    }
-    Ok(out)
-}
-
 fn parse_capture(v: &Value) -> Res<Capture> {
     let mut o = Obj::new(v, "audio.capture")?;
     let kind = audio_kind(o.req("kind")?, "audio.capture.kind")?;
@@ -633,24 +553,7 @@ fn parse_capture(v: &Value) -> Res<Capture> {
     let rate = rate(o.req("rate")?, "audio.capture.rate")?;
     let format = pcm_format(o.req("format")?, "audio.capture.format")?;
     let channels = int(o.req("channels")?, "audio.capture.channels", 1, 16)? as u32;
-    let mic_channels = channel_list(
-        o.req("mic_channels")?,
-        "audio.capture.mic_channels",
-        1,
-        16,
-        channels,
-    )?;
-    let reference_channels = match o.opt("reference_channels") {
-        Some(r) => channel_list(r, "audio.capture.reference_channels", 0, 4, channels)?,
-        None => Vec::new(),
-    };
     o.finish()?;
-    if let Some(r) = reference_channels.iter().find(|r| mic_channels.contains(r)) {
-        return err(
-            "audio.capture.reference_channels",
-            format!("channel {r} is also a microphone channel"),
-        );
-    }
     match (kind, &command) {
         (AudioKind::Command, None) => {
             return err(
@@ -673,8 +576,6 @@ fn parse_capture(v: &Value) -> Res<Capture> {
         rate,
         format,
         channels,
-        mic_channels,
-        reference_channels,
     })
 }
 
@@ -692,31 +593,6 @@ fn parse_playback(v: &Value) -> Res<Playback> {
     let rate = rate(o.req("rate")?, "audio.playback.rate")?;
     let format = pcm_format(o.req("format")?, "audio.playback.format")?;
     let channels = int(o.req("channels")?, "audio.playback.channels", 1, 8)? as u32;
-    let volume_control = o
-        .opt("volume_control")
-        .map(|d| token(d, "audio.playback.volume_control"))
-        .transpose()?;
-    let (duck, duck_level_pct) = match o.opt("duck") {
-        None => (DuckKind::None, 30),
-        Some(d) => {
-            let mut d_o = Obj::new(d, "audio.playback.duck")?;
-            let kind = match choice(
-                d_o.req("kind")?,
-                "audio.playback.duck.kind",
-                &["none", "software", "mixer"],
-            )? {
-                "none" => DuckKind::None,
-                "software" => DuckKind::Software,
-                _ => DuckKind::Mixer,
-            };
-            let level = match d_o.opt("level_pct") {
-                Some(l) => int(l, "audio.playback.duck.level_pct", 0, 100)? as u8,
-                None => 30,
-            };
-            d_o.finish()?;
-            (kind, level)
-        }
-    };
     o.finish()?;
     match (kind, &command) {
         (AudioKind::Command, None) => {
@@ -733,12 +609,6 @@ fn parse_playback(v: &Value) -> Res<Playback> {
         }
         _ => {}
     }
-    if duck == DuckKind::Mixer && volume_control.is_none() {
-        return err(
-            "audio.playback.volume_control",
-            "is required when duck.kind is `mixer`",
-        );
-    }
     Ok(Playback {
         kind,
         device,
@@ -746,9 +616,6 @@ fn parse_playback(v: &Value) -> Res<Playback> {
         rate,
         format,
         channels,
-        volume_control,
-        duck,
-        duck_level_pct,
     })
 }
 
@@ -756,37 +623,12 @@ fn parse_audio(v: &Value) -> Res<AudioSpec> {
     let mut o = Obj::new(v, "audio")?;
     let capture = parse_capture(o.req("capture")?)?;
     let playback = parse_playback(o.req("playback")?)?;
-    let mut mixer_routes = Vec::new();
-    if let Some(m) = o.opt("mixer_routes") {
-        for (i, r) in array(m, "audio.mixer_routes", 0, 64)?.iter().enumerate() {
-            let p = format!("audio.mixer_routes[{i}]");
-            let mut ro = Obj::new(r, &p)?;
-            let control = token(ro.req("control")?, &format!("{p}.control"))?;
-            let value = token(ro.req("value")?, &format!("{p}.value"))?;
-            ro.finish()?;
-            mixer_routes.push(MixerRoute { control, value });
-        }
-    }
     o.finish()?;
-    Ok(AudioSpec {
-        capture,
-        playback,
-        mixer_routes,
-    })
+    Ok(AudioSpec { capture, playback })
 }
 
 fn parse_hardware(v: &Value) -> Res<Hardware> {
     let mut o = Obj::new(v, "hardware")?;
-    let arch = match choice(
-        o.req("arch")?,
-        "hardware.arch",
-        &["armv7", "aarch64", "x86_64", "riscv64"],
-    )? {
-        "armv7" => Arch::Armv7,
-        "aarch64" => Arch::Aarch64,
-        "x86_64" => Arch::X86_64,
-        _ => Arch::Riscv64,
-    };
     let ram_mb = int(o.req("ram_mb")?, "hardware.ram_mb", 256, 1_048_576).or_else(|e| {
         match o.map.get("ram_mb").and_then(Value::as_u64) {
             Some(n) if n < 256 => err(
@@ -800,29 +642,10 @@ fn parse_hardware(v: &Value) -> Res<Hardware> {
     let speakers = int(o.req("speakers")?, "hardware.speakers", 1, 8)?;
     o.finish()?;
     Ok(Hardware {
-        arch,
         ram_mb,
         microphones,
         speakers,
     })
-}
-
-fn parse_detect(v: &Value) -> Res<Vec<DetectFile>> {
-    let mut o = Obj::new(v, "detect")?;
-    let mut out = Vec::new();
-    for (i, f) in array(o.req("files")?, "detect.files", 1, 8)?
-        .iter()
-        .enumerate()
-    {
-        let p = format!("detect.files[{i}]");
-        let mut fo = Obj::new(f, &p)?;
-        let pth = path(fo.req("path")?, &format!("{p}.path"))?;
-        let equals = text(fo.req("equals")?, &format!("{p}.equals"), 128)?.to_owned();
-        fo.finish()?;
-        out.push(DetectFile { path: pth, equals });
-    }
-    o.finish()?;
-    Ok(out)
 }
 
 fn parse_buttons(v: &Value) -> Res<Vec<ButtonSpec>> {
@@ -961,17 +784,13 @@ fn parse_leds(v: &Value) -> Res<LedSpec> {
         "frame" => LedDriverKind::Frame,
         _ => LedDriverKind::Sysfs,
     };
-    let count = o
-        .opt("count")
-        .map(|c| int(c, "leds.count", 1, 256).map(|n| n as u32))
-        .transpose()?;
     let brightness_pct = match o.opt("brightness_pct") {
         Some(b) => int(b, "leds.brightness_pct", 0, 100)? as u8,
         None => DEFAULT_LED_BRIGHTNESS_PCT,
     };
     let quiet_brightness_pct = match o.opt("quiet_brightness_pct") {
         Some(b) => int(b, "leds.quiet_brightness_pct", 0, 100)? as u8,
-        None => 10,
+        None => DEFAULT_LED_QUIET_BRIGHTNESS_PCT,
     };
     let mut states = Vec::new();
     if let Some(s) = o.opt("states") {
@@ -992,32 +811,12 @@ fn parse_leds(v: &Value) -> Res<LedSpec> {
             states.push((k.clone(), pattern(val, &key)?));
         }
     }
-    let frame = match o.opt("frame") {
-        None => None,
-        Some(f) => {
-            let mut fo = Obj::new(f, "leds.frame")?;
-            let pth = path(fo.req("path")?, "leds.frame.path")?;
-            let enc = choice(
-                fo.req("encoding")?,
-                "leds.frame.encoding",
-                &["rgb444_text", "rgb888_text", "rgb888_binary"],
-            )?
-            .to_owned();
-            fo.finish()?;
-            Some((pth, enc))
-        }
-    };
     o.finish()?;
-    if driver == LedDriverKind::Frame && frame.is_none() {
-        return err("leds.frame", "is required when driver is `frame`");
-    }
     Ok(LedSpec {
         driver,
-        count,
         brightness_pct,
         quiet_brightness_pct,
         states,
-        frame,
     })
 }
 
@@ -1032,12 +831,8 @@ fn parse_mute(v: &Value) -> Res<MuteSpec> {
         "software" => MuteKind::Software,
         _ => MuteKind::Hardware,
     };
-    let state_file = o
-        .opt("state_file")
-        .map(|p| path(p, "mute.state_file"))
-        .transpose()?;
     o.finish()?;
-    Ok(MuteSpec { kind, state_file })
+    Ok(MuteSpec { kind })
 }
 
 fn parse_features(v: &Value) -> Res<Features> {
@@ -1060,11 +855,6 @@ fn parse_features(v: &Value) -> Res<Features> {
 fn parse_takeover(v: &Value) -> Res<Takeover> {
     let mut o = Obj::new(v, "takeover")?;
     let mut t = Takeover::default();
-    if let Some(s) = o.opt("stop") {
-        for (i, x) in array(s, "takeover.stop", 0, 32)?.iter().enumerate() {
-            t.stop.push(token(x, &format!("takeover.stop[{i}]"))?);
-        }
-    }
     if let Some(s) = o.opt("forbidden") {
         for (i, x) in array(s, "takeover.forbidden", 0, 64)?.iter().enumerate() {
             t.forbidden
@@ -1183,10 +973,6 @@ impl BoardFile {
             None => String::new(),
         };
         let hardware = parse_hardware(o.req("hardware")?)?;
-        let detect = match o.opt("detect") {
-            Some(d) => parse_detect(d)?,
-            None => Vec::new(),
-        };
         let audio = parse_audio(o.req("audio")?)?;
         let buttons = match o.opt("buttons") {
             Some(b) => parse_buttons(b)?,
@@ -1205,7 +991,6 @@ impl BoardFile {
             Some(m) => parse_mute(m)?,
             None => MuteSpec {
                 kind: MuteKind::None,
-                state_file: None,
             },
         };
         let wifi = o.opt("wifi").map(parse_wifi).transpose()?;
@@ -1220,11 +1005,10 @@ impl BoardFile {
             None => Takeover::default(),
         };
         o.finish()?;
-        Ok(Self {
+        let file = Self {
             board,
             description,
             hardware,
-            detect,
             audio,
             buttons,
             gestures,
@@ -1236,13 +1020,43 @@ impl BoardFile {
             features,
             update,
             takeover,
-        })
+        };
+        file.check_own_paths()?;
+        Ok(file)
     }
 
     /// Whether a path may be touched: it must be safe and not in the board's forbidden list (REQ-DEV-019).
+    /// Both sides are in their one plain spelling ([`is_safe_path`]), so comparing the text is enough.
     #[must_use]
     pub fn path_allowed(&self, p: &str) -> bool {
         is_safe_path(p) && !self.takeover.forbidden.iter().any(|f| f == p)
+    }
+
+    /// A board file must not name, for the daemon to open, a path it also forbids (REQ-DEV-019): the file would
+    /// contradict itself, and the daemon would be told to touch what it must never touch. Every path the file
+    /// names outside `takeover` is checked: the input devices of its buttons and the Wi-Fi control directory.
+    fn check_own_paths(&self) -> Res<()> {
+        let mut named: Vec<(String, &str)> = self
+            .buttons
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| match &b.source {
+                ButtonSource::Evdev { node, .. } => {
+                    Some((format!("buttons[{i}].source.node"), node.as_str()))
+                }
+                ButtonSource::Key(_) => None,
+            })
+            .collect();
+        if let Some(dir) = self.wifi.as_ref().and_then(|w| w.control_dir.as_deref()) {
+            named.push(("wifi.control_dir".to_owned(), dir));
+        }
+        match named.into_iter().find(|(_, p)| !self.path_allowed(p)) {
+            Some((key, p)) => err(
+                &key,
+                format!("{p} is listed in takeover.forbidden; the daemon must never touch it"),
+            ),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1281,7 +1095,7 @@ mod tests {
     #[test]
     fn req_dev_008_dot_values_are_read() {
         let b = BoardFile::parse(DOT).unwrap();
-        assert_eq!(b.hardware.arch, Arch::Armv7);
+        assert_eq!(b.hardware.ram_mb, 512);
         assert_eq!(b.audio.capture.channels, 9);
         assert_eq!(b.audio.capture.format, PcmFormat::S24_3Le);
         assert_eq!(b.buttons.len(), 4);
@@ -1326,10 +1140,8 @@ mod tests {
             "gestures.long_press_ms",
         );
         expect_key(
-            &with(DOT, |v| {
-                v["audio"]["capture"]["mic_channels"] = serde_json::json!([9])
-            }),
-            "audio.capture.mic_channels[0]",
+            &with(DOT, |v| v["audio"]["capture"]["channels"] = Value::from(0)),
+            "audio.capture.channels",
         );
         expect_key(
             &with(DOT, |v| v["leds"]["states"]["sparkle"] = Value::from("x")),
@@ -1474,16 +1286,152 @@ mod tests {
             "actions.mute.tap",
         );
         expect_key(
+            &with(DESKTOP, |v| {
+                v["audio"]["playback"]["command"] = serde_json::json!(["aplay"])
+            }),
+            "audio.playback.command",
+        );
+    }
+
+    #[test]
+    fn req_dev_008_fields_nothing_reads_are_unknown_keys() {
+        // These were in the schema but nothing in the daemon read them, so they were removed rather than left to
+        // look as if they worked. A file that still has one is refused, naming the key, like any other stray key.
+        expect_key(
+            &with(DESKTOP, |v| {
+                v["audio"]["playback"]["duck"] = serde_json::json!({"kind": "software"})
+            }),
+            "audio.playback.duck",
+        );
+        expect_key(
             &with(DOT, |v| {
-                v["audio"]["capture"]["reference_channels"] = serde_json::json!([0])
+                v["audio"]["playback"]["volume_control"] = Value::from("PCM")
+            }),
+            "audio.playback.volume_control",
+        );
+        expect_key(
+            &with(DOT, |v| v["audio"]["mixer_routes"] = serde_json::json!([])),
+            "audio.mixer_routes",
+        );
+        expect_key(
+            &with(DOT, |v| {
+                v["audio"]["capture"]["mic_channels"] = serde_json::json!([0])
+            }),
+            "audio.capture.mic_channels",
+        );
+        expect_key(
+            &with(DOT, |v| {
+                v["audio"]["capture"]["reference_channels"] = serde_json::json!([])
             }),
             "audio.capture.reference_channels",
         );
         expect_key(
-            &with(DOT, |v| v["leds"]["driver"] = Value::from("frame"))
-                .replace("\"frame\":{", "\"fram\":{"),
-            "leds.fram",
+            &with(DOT, |v| v["hardware"]["arch"] = Value::from("armv7")),
+            "hardware.arch",
         );
+        expect_key(
+            &with(DOT, |v| v["detect"] = serde_json::json!({"files": []})),
+            "detect",
+        );
+        expect_key(
+            &with(DOT, |v| v["leds"]["count"] = Value::from(12)),
+            "leds.count",
+        );
+        expect_key(
+            &with(
+                DOT,
+                |v| {
+                    v["leds"]["frame"] =
+                        serde_json::json!({"path": "/sys/x", "encoding": "rgb444_text"})
+                },
+            ),
+            "leds.frame",
+        );
+        expect_key(
+            &with(DOT, |v| v["mute"]["state_file"] = Value::from("/sys/x")),
+            "mute.state_file",
+        );
+        expect_key(
+            &with(DOT, |v| v["takeover"]["stop"] = serde_json::json!([])),
+            "takeover.stop",
+        );
+    }
+
+    #[test]
+    fn req_dev_019_a_path_has_one_spelling() {
+        // Each of these names the same file as a plain path, or is not a file at all; all are refused, so the
+        // forbidden list (compared as text) cannot be stepped round by spelling a path another way.
+        for p in [
+            "/sys//x",
+            "//sys/x",
+            "/sys/./x",
+            "/./sys/x",
+            "/sys/x/",
+            "/sys/x/.",
+            "/sys/../x",
+            "/sys/x/..",
+            "/",
+            "",
+            "sys/x",
+        ] {
+            assert!(!is_safe_path(p), "{p:?} was accepted");
+        }
+        // Dots inside a name are ordinary characters.
+        for p in [
+            "/dev/input/event1",
+            "/home/.config",
+            "/a/..b",
+            "/a/b.",
+            "/x",
+        ] {
+            assert!(is_safe_path(p), "{p:?} was refused");
+        }
+        let b = BoardFile::parse(DOT).unwrap();
+        let plain = "/sys/devices/soc/10010000.keypad/amz_privacy/power_button_state";
+        assert!(!b.path_allowed(plain));
+        for other in [
+            "/sys/devices/soc/10010000.keypad/amz_privacy//power_button_state",
+            "/sys/devices/soc/10010000.keypad/./amz_privacy/power_button_state",
+            "//sys/devices/soc/10010000.keypad/amz_privacy/power_button_state",
+        ] {
+            assert!(
+                !b.path_allowed(other),
+                "{other} got past the forbidden list"
+            );
+        }
+        // And a forbidden entry must itself be in its plain spelling.
+        expect_key(
+            &with(DOT, |v| {
+                v["takeover"]["forbidden"][0] = Value::from("/sys//devices")
+            }),
+            "takeover.forbidden[0]",
+        );
+    }
+
+    #[test]
+    fn req_dev_019_a_board_file_that_names_a_path_it_forbids_is_refused() {
+        let forbidden = "/sys/devices/soc/10010000.keypad/amz_privacy/power_button_state";
+        expect_key(
+            &with(DOT, |v| {
+                v["buttons"][2]["source"]["node"] = Value::from(forbidden)
+            }),
+            "buttons[2].source.node",
+        );
+        expect_key(
+            &with(DOT, |v| {
+                v["wifi"]["control_dir"] =
+                    Value::from("/sys/bus/iio/devices/iio:device0/calibrated_lux")
+            }),
+            "wifi.control_dir",
+        );
+        // The message says why.
+        let e = BoardFile::parse(&with(DOT, |v| {
+            v["buttons"][0]["source"]["node"] = Value::from(forbidden)
+        }))
+        .unwrap_err();
+        assert!(e.message.contains("takeover.forbidden"), "{e}");
+        // The shipped files do not contradict themselves.
+        assert!(BoardFile::parse(DOT).is_ok());
     }
 
     #[test]
@@ -1511,7 +1459,6 @@ mod tests {
             "board",
             "description",
             "hardware",
-            "detect",
             "audio",
             "buttons",
             "gestures",

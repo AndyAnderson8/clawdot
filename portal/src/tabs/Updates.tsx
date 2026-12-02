@@ -27,23 +27,33 @@ function phaseText(u: UpdateStatus): string {
 }
 
 const WORKING = ["downloading", "verifying", "installing", "installed", "restarting"];
+/** The phases in which the device is going away to restart. */
+const LEAVING = ["installed", "restarting"];
+/** How long to wait for a restarting device to answer again before saying it has not come back. */
+const COME_BACK_MS = 5 * 60 * 1000;
 
 /** Whether a newer version exists, what is new in it, and a way to install it after a clear confirmation. */
 export function Updates(): JSX.Element | null {
   const [u, setU] = useState<UpdateStatus | null>(null);
   const [missing, setMissing] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [lost, setLost] = useState(false);
   const before = useRef<string | null>(null);
+  // Since when the device has been restarting or silent; null while it answers with progress.
+  const awaySince = useRef<number | null>(null);
+  const loading = useRef(false);
 
   const load = async () => {
     try {
-      setU(await api<UpdateStatus>("GET", "/api/update"));
+      const next = await api<UpdateStatus>("GET", "/api/update");
+      awaySince.current = LEAVING.includes(next.phase) ? (awaySince.current ?? Date.now()) : null;
+      setU(next);
     } catch (x) {
       // A refused answer is shown; no answer at all means the device is restarting, so keep waiting.
       if (x instanceof ApiError) {
         if (x.status === 503 || x.status === 404) setMissing(true);
         else fail(x);
-      }
+      } else awaySince.current ??= Date.now();
     }
   };
   useEffect(() => {
@@ -53,10 +63,19 @@ export function Updates(): JSX.Element | null {
   // While an install runs, watch it; after a restart the page comes back to a new version.
   const working = !!u && WORKING.includes(u.phase);
   // Installed on a device nothing restarts: there is nothing more to watch for until a person restarts it.
-  const watching = !!u && working && !(u.phase === "installed" && !u.supervised);
+  const watching = !!u && working && !(u.phase === "installed" && !u.supervised) && !lost;
   useEffect(() => {
     if (!watching) return;
-    const t = setInterval(() => void load(), 2000);
+    const t = setInterval(() => {
+      // Not while the tab is hidden, and not while the last question is still out (it may take up to 30 seconds).
+      if (document.hidden || loading.current) return;
+      loading.current = true;
+      void load().finally(() => {
+        loading.current = false;
+        // A device that never answers again must not be asked every two seconds for ever.
+        if (awaySince.current !== null && Date.now() - awaySince.current > COME_BACK_MS) setLost(true);
+      });
+    }, 2000);
     return () => clearInterval(t);
   }, [watching]);
   useEffect(() => {
@@ -142,7 +161,12 @@ export function Updates(): JSX.Element | null {
           ) : u.last_checked && !u.error ? (
             <p id="uptodate">You are up to date.</p>
           ) : null}
-          {phaseText(u) ? (
+          {lost ? (
+            <p class="errtext" role="alert" id="updatelost">
+              ClawDot has not come back after five minutes. Check that the speaker is on and connected, then reload this
+              page.
+            </p>
+          ) : phaseText(u) ? (
             <p role="status" id="updatephase">
               {phaseText(u)}
             </p>

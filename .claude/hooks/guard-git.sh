@@ -37,6 +37,10 @@ else
   done
 fi
 h=${cmd,,}
+# Windows spells the programs git.exe and gh.exe (Git Bash runs either name); the rules below are written for the
+# bare names, so match the .exe forms as the same commands.
+h=${h//git.exe/git}
+h=${h//gh.exe/gh}
 
 block() {
   echo "BLOCKED by the ClawDot git-flow policy: $1" >&2
@@ -49,8 +53,9 @@ has() { [[ $h =~ $1 ]]; }
 has 'scripts/release\.sh[[:space:]]+(publish|tag)' &&
   block "publishing a release is a human-only step. Run 'scripts/release.sh prepare', land the release branch into dev, then ask the human to run 'scripts/release.sh publish X.Y.Z' in a terminal."
 
-# Only commands that touch git or gh are relevant.
-has '(^|[^a-z])(git|gh)[[:space:]]' || exit 0
+# Only commands that touch git or gh are relevant. A quote or backslash after the name ('git' commit, "git" commit)
+# still runs git, so it does not skip the rules either.
+has '(^|[^a-z])(git|gh)[[:space:]"'\''\\]' || exit 0
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || true
 # shellcheck source=scripts/lib-git.sh

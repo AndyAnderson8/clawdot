@@ -184,7 +184,8 @@ impl Decoder {
         }
     }
 
-    /// Bytes received but not yet consumed.
+    /// Bytes received but not yet consumed (tests check the buffer stays bounded).
+    #[cfg(test)]
     #[must_use]
     pub fn buffered(&self) -> usize {
         self.buf.len()

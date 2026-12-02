@@ -17,6 +17,25 @@ pub const MAX_RANK: usize = 4;
 pub const MAX_ELEMENTS: usize = 1 << 20;
 /// Largest number of subgraphs.
 pub const MAX_SUBGRAPHS: usize = 4;
+/// Longest variable name (`VAR_HANDLE` shared name), in bytes.
+pub const MAX_NAME_BYTES: usize = 256;
+/// Most bytes that the copies made while reading (shapes, operator inputs and outputs, quantisation tables,
+/// variable names) may take together. FlatBuffers offsets can point many tables at the same bytes, so without a
+/// file-wide budget a 1 MiB file could expand into gigabytes of copies (REQ-WAK-002).
+pub const MAX_PARSED_BYTES: usize = MAX_FILE_BYTES;
+
+/// What is left of [`MAX_PARSED_BYTES`] while a file is read.
+struct Budget(usize);
+
+impl Budget {
+    /// Take `n` values of `size` bytes from the budget, before they are copied.
+    fn take(&mut self, n: usize, size: usize) -> Result<()> {
+        const OVER: Error = Error::Limit("model tables that expand to more than 1 MiB");
+        let bytes = n.checked_mul(size).ok_or(OVER)?;
+        self.0 = self.0.checked_sub(bytes).ok_or(OVER)?;
+        Ok(())
+    }
+}
 
 /// Element type of a tensor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +318,7 @@ fn activation(code: i8, what: &str) -> Result<Activation> {
     }
 }
 
-fn read_options(kind: OpKind, op: &Table<'_>) -> Result<Options> {
+fn read_options(kind: OpKind, op: &Table<'_>, budget: &mut Budget) -> Result<Options> {
     let opts = op.table(4)?;
     // A missing options table means "all defaults", which several of these operators do not allow.
     let need = |what: &'static str| opts.ok_or(Error::Invalid(format!("{what} has no options")));
@@ -311,7 +330,7 @@ fn read_options(kind: OpKind, op: &Table<'_>) -> Result<Options> {
         OpKind::StridedSlice => strided_slice_options(need("STRIDED_SLICE")?)?,
         OpKind::SplitV => split_v_options(need("SPLIT_V")?)?,
         OpKind::CallOnce => call_once_options(need("CALL_ONCE")?)?,
-        OpKind::VarHandle => var_handle_options(need("VAR_HANDLE")?)?,
+        OpKind::VarHandle => var_handle_options(need("VAR_HANDLE")?, budget)?,
         OpKind::Reshape
         | OpKind::Logistic
         | OpKind::Quantize
@@ -398,9 +417,14 @@ fn call_once_options(t: Table<'_>) -> Result<Options> {
     })
 }
 
-fn var_handle_options(t: Table<'_>) -> Result<Options> {
+fn var_handle_options(t: Table<'_>, budget: &mut Budget) -> Result<Options> {
+    let name = t.string(1)?.unwrap_or_default();
+    if name.len() > MAX_NAME_BYTES {
+        return Err(Error::Limit("variable name over 256 bytes"));
+    }
+    budget.take(name.len(), 1)?;
     Ok(Options::VarHandle {
-        shared_name: t.string(1)?.unwrap_or_default().to_vec(),
+        shared_name: name.to_vec(),
     })
 }
 
@@ -412,32 +436,46 @@ fn padding(code: i8) -> Result<Padding> {
     }
 }
 
-fn i32_vec(v: Option<crate::flat::Vector<'_>>, what: &'static str) -> Result<Vec<i32>> {
+fn i32_vec(
+    v: Option<crate::flat::Vector<'_>>,
+    what: &'static str,
+    budget: &mut Budget,
+) -> Result<Vec<i32>> {
     let Some(v) = v else { return Ok(Vec::new()) };
     if v.len() > MAX_ITEMS {
         return Err(Error::Limit(what));
     }
+    budget.take(v.len(), 4)?;
     (0..v.len()).map(|i| v.i32(i)).collect()
 }
 
-fn read_tensor(t: &Table<'_>, buffers: &[Option<(usize, usize)>]) -> Result<Tensor> {
-    let dims = i32_vec(t.vector(0)?, "tensor rank")?;
+fn read_tensor(
+    t: &Table<'_>,
+    buffers: &[Option<(usize, usize)>],
+    budget: &mut Budget,
+) -> Result<Tensor> {
+    let dims = i32_vec(t.vector(0)?, "tensor rank", budget)?;
     if dims.len() > MAX_RANK {
         return Err(Error::Limit("tensor rank above 4"));
     }
     let mut shape = Vec::with_capacity(dims.len());
-    let mut elements: usize = 1;
+    // The product of the non-zero dimensions. Bounding it (not only the element count, which a zero dimension makes
+    // 0) bounds every partial product the interpreter forms, so none can overflow, even in 32 bits.
+    let mut extent: usize = 1;
     for d in dims {
         if d < 0 {
             return Err(Error::Unsupported("dynamic tensor shape".into()));
         }
         let d = d as usize;
-        elements = elements
-            .checked_mul(d)
+        extent = extent
+            .checked_mul(d.max(1))
             .filter(|&e| e <= MAX_ELEMENTS)
-            .ok_or(Error::Limit("tensor with more than 1,048,576 elements"))?;
+            .ok_or(Error::Limit(
+                "tensor dimensions that multiply to more than 1,048,576",
+            ))?;
         shape.push(d);
     }
+    let elements = if shape.contains(&0) { 0 } else { extent };
     let ty = TensorType::from_code(t.i8(1, 0)?);
     let buffer = t.i32(2, 0)?;
     let data = if buffer > 0 {
@@ -461,12 +499,14 @@ fn read_tensor(t: &Table<'_>, buffers: &[Option<(usize, usize)>]) -> Result<Tens
             if s.len() > MAX_ITEMS {
                 return Err(Error::Limit("quantisation channels"));
             }
+            budget.take(s.len(), 4)?;
             quant.scale = (0..s.len()).map(|i| s.f32(i)).collect::<Result<_>>()?;
         }
         if let Some(z) = q.vector(3)? {
             if z.len() > MAX_ITEMS {
                 return Err(Error::Limit("quantisation channels"));
             }
+            budget.take(z.len(), 8)?;
             quant.zero_point = (0..z.len()).map(|i| z.i64(i)).collect::<Result<_>>()?;
         }
         let dim = q.i32(6, 0)?;
@@ -543,9 +583,15 @@ impl Model {
             if sv.is_empty() || sv.len() > MAX_SUBGRAPHS {
                 return Err(Error::Limit("subgraph count"));
             }
+            let mut budget = Budget(MAX_PARSED_BYTES);
             let mut subgraphs = Vec::with_capacity(sv.len());
             for si in 0..sv.len() {
-                subgraphs.push(read_subgraph(&sv.table(si)?, &buffers, &codes)?);
+                subgraphs.push(read_subgraph(
+                    &sv.table(si)?,
+                    &buffers,
+                    &codes,
+                    &mut budget,
+                )?);
             }
             subgraphs
         };
@@ -570,6 +616,7 @@ fn read_subgraph(
     g: &Table<'_>,
     buffers: &[Option<(usize, usize)>],
     codes: &[i32],
+    budget: &mut Budget,
 ) -> Result<Subgraph> {
     let mut sg = Subgraph::default();
     if let Some(tv) = g.vector(0)? {
@@ -577,7 +624,8 @@ fn read_subgraph(
             return Err(Error::Limit("more than 1,024 tensors"));
         }
         for i in 0..tv.len() {
-            sg.tensors.push(read_tensor(&tv.table(i)?, buffers)?);
+            sg.tensors
+                .push(read_tensor(&tv.table(i)?, buffers, budget)?);
         }
     }
     let n = sg.tensors.len();
@@ -587,11 +635,11 @@ fn read_subgraph(
             .filter(|&u| u < n)
             .ok_or(Error::Malformed("tensor index out of range"))
     };
-    sg.inputs = i32_vec(g.vector(1)?, "subgraph inputs")?
+    sg.inputs = i32_vec(g.vector(1)?, "subgraph inputs", budget)?
         .into_iter()
         .map(index)
         .collect::<Result<_>>()?;
-    sg.outputs = i32_vec(g.vector(2)?, "subgraph outputs")?
+    sg.outputs = i32_vec(g.vector(2)?, "subgraph outputs", budget)?
         .into_iter()
         .map(index)
         .collect::<Result<_>>()?;
@@ -607,8 +655,8 @@ fn read_subgraph(
                 .and_then(|c| codes.get(c).copied())
                 .ok_or(Error::Malformed("operator code index out of range"))?;
             let kind = op_kind(code)?;
-            let inputs = i32_vec(op.vector(1)?, "operator inputs")?;
-            let outputs = i32_vec(op.vector(2)?, "operator outputs")?;
+            let inputs = i32_vec(op.vector(1)?, "operator inputs", budget)?;
+            let outputs = i32_vec(op.vector(2)?, "operator outputs", budget)?;
             for &t in inputs.iter().chain(outputs.iter()) {
                 if t != -1 {
                     index(t)?;
@@ -617,7 +665,7 @@ fn read_subgraph(
             if outputs.contains(&-1) {
                 return Err(Error::Malformed("operator output index -1"));
             }
-            let options = read_options(kind, &op)?;
+            let options = read_options(kind, &op, budget)?;
             sg.operators.push(Operator {
                 kind,
                 inputs,

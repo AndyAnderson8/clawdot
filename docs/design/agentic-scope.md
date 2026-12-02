@@ -263,7 +263,7 @@ Fields: `calls` (tool, order, `args_match` as a subset match or regex per value)
 | G5 | Turn deadline, cancellation, stop while working | **Built (A5b).** Rounds 8, calls 12, deadline 60 s, call timeout; cancel token; the action button, or the wake word and a stop phrase while silent. Not built: stop over the assistant's own voice | `session.rs` (`TurnConfig`), `voice.rs` (half-duplex) |
 | G6 | Untrusted-fencing of every tool result | **Partial.** Results are clipped to 2,000 characters and described as data; fencing is applied to inbox text and `inbox_details`, and I found no fence applied by the session loop to MCP or HTTP results | `session.rs` (`clip`), `mcp.rs` header comment, `inbox/summary.rs` |
 | G7 | Streaming speech and progress phrases | **Partial (A5b).** Plan and progress phrases are spoken as each round returns; token streaming is not built | `llm.rs`, `session.rs`, `docs/architecture/voice-pipeline.md` |
-| G8 | Spoken summary of any long result | **Built (A5b).** Over 400 characters, `summary_model`, full text through `result_details` and the audit record | `inbox/summary.rs` |
+| G8 | Spoken summary of any long result | **Built (A5b).** Over 400 characters, summarised by the conversation model (`llm.model`), full text through `result_details` and the audit record | `inbox/summary.rs` |
 | G9 | Start or resume a coding job | **Partial.** The bridge resumes a session (`claude -p --resume`); starting a new job from voice has no path | `crates/bridge/src/harness.rs` |
 | G10 | "Do X when Y" rules | **Gap.** Nothing | none |
 | G11 | MCP with real servers, OAuth | **Partial.** Tools over Streamable HTTP with a static bearer token; tested against a fake only; no OAuth, resources or prompts | `mcp.rs`, `docs/architecture/mcp.md` |
@@ -271,7 +271,7 @@ Fields: `calls` (tool, order, `args_match` as a subset match or regex per value)
 | G13 | Opt-in bounded notes, recent-actions list | **Built (A5b).** Last 10 actions shown to the model; notes in `memory.json`, off by default, voice and JSON management (not yet in the portal page) | `startup.rs` (`Conversation::new`), `session.rs` |
 | G14 | Spend and call caps | **Partial.** Daily requests and spend exist; no per-tier or per-tool call caps, no per-eval cap | `usage.rs` |
 | G15 | Dry-run | **Gap.** None | none |
-| G16 | Standalone, bring-your-own model | **Met on paper.** OpenAI-compatible base URL, private `http://` allowed, fallback model, no Home Assistant dependency. Tool-calling quality on small local models is unmeasured, which is G4 | `llm.rs`, `config.rs` |
+| G16 | Standalone, bring-your-own model | **Met on paper.** OpenAI-compatible base URL, private `http://` allowed, no Home Assistant dependency. The fallback model was removed in spec 0001 version 0.68 (REQ-AST-009): one model answers every turn. Tool-calling quality on small local models is unmeasured, which is G4 | `llm.rs`, `config.rs` |
 
 ### 5.2 Top gaps
 

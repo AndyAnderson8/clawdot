@@ -25,7 +25,8 @@ const WORDS: Record<SpeakerState, [string, RingState]> = {
 export function speakerView(st: Status | null): SpeakerView {
   if (!st?.llm) return { ring: "off", headline: "Checking the speaker.", detail: "" };
   const sp = st.speaker;
-  if (sp?.state && sp.state in WORDS) {
+  // Own keys only: a state such as "constructor" must not find something every object inherits.
+  if (sp?.state && Object.hasOwn(WORDS, sp.state)) {
     const [headline, ring] = WORDS[sp.state];
     return { ring, headline, detail: "" };
   }
@@ -160,7 +161,7 @@ const REFUSALS: Record<SpeakRefusal, Omit<SpeakBlock, "reason">> = {
 };
 
 export function isRefusal(reason: string): reason is SpeakRefusal {
-  return reason in REFUSALS;
+  return Object.hasOwn(REFUSALS, reason);
 }
 
 export function refusal(reason: SpeakRefusal): SpeakBlock {

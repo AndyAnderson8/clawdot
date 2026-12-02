@@ -7,7 +7,6 @@ const NEWER = {
     version: "0.2.0",
     notes: "Faster wake word.\n<b>not markup</b>",
     page: "https://example.test/release",
-    published: "2026-11-10T00:00:00Z",
   },
 };
 
@@ -76,6 +75,27 @@ export async function updates(c: Ctx): Promise<void> {
       assert.equal(asks(), seen, "nothing keeps asking while it waits for a person");
     },
   );
+
+  await step("Updates: a device that does not come back after a restart is said, and asked no more", async () => {
+    await open("open", "#/settings/about", { update: { ...NEWER, can_apply: true, phase: "restarting" } });
+    await b.until(
+      `T.text('#updatephase') === 'ClawDot is restarting. This page reloads when it is back.'`,
+      "restarting",
+    );
+    // Five minutes pass (the page's clock is moved on, not waited for).
+    await b.ev(`(() => { const real = Date.now; Date.now = () => real() + 6 * 60 * 1000; })()`);
+    await b.until(`!!T.q('#updatelost')`, "it gives up", 6000);
+    await eq(
+      `T.text('#updatelost').startsWith('ClawDot has not come back after five minutes')`,
+      true,
+      "in plain words",
+    );
+    await eq(`T.q('#updatephase') === null`, true, "instead of the waiting line");
+    const asks = () => mock.log.filter((l) => l.method === "GET" && l.path === "/api/update").length;
+    const seen = asks();
+    await b.ev(`new Promise((r) => setTimeout(r, 4500))`);
+    assert.equal(asks(), seen, "and it stops asking");
+  });
 
   await step("Updates: a build with no key says why it cannot install, and a failed look says so", async () => {
     await open("open", "#/settings/about", {

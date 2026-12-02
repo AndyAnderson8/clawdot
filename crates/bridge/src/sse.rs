@@ -3,8 +3,6 @@
 /// One dispatched SSE event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SseEvent {
-    /// The `id:` field, if given.
-    pub id: Option<String>,
     /// The `event:` field; `message` when absent.
     pub event: String,
     /// The `data:` lines joined with newlines.
@@ -14,7 +12,6 @@ pub struct SseEvent {
 /// Feed lines (without their line ending); get events at blank lines.
 #[derive(Debug, Default)]
 pub struct SseParser {
-    id: Option<String>,
     event: Option<String>,
     data: Vec<String>,
 }
@@ -26,7 +23,6 @@ impl SseParser {
         if line.is_empty() {
             let had_data = !self.data.is_empty();
             let event = SseEvent {
-                id: self.id.take(),
                 event: self.event.take().unwrap_or_else(|| "message".to_owned()),
                 data: self.data.join("\n"),
             };
@@ -41,10 +37,9 @@ impl SseParser {
             None => (line, ""),
         };
         match field {
-            "id" => self.id = Some(value.to_owned()),
             "event" => self.event = Some(value.to_owned()),
             "data" => self.data.push(value.to_owned()),
-            _ => {} // retry and unknown fields are ignored
+            _ => {} // id (replies carry their own), retry and unknown fields are ignored
         }
         None
     }
@@ -65,7 +60,6 @@ mod tests {
         assert_eq!(
             ev,
             vec![SseEvent {
-                id: Some("7".into()),
                 event: "reply".into(),
                 data: "{\"a\":1}".into()
             }]
@@ -92,7 +86,6 @@ mod tests {
         assert_eq!(
             ev[1],
             SseEvent {
-                id: None,
                 event: "message".into(),
                 data: "b".into()
             }

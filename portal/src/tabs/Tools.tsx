@@ -278,19 +278,19 @@ function AddTool(props: { open: boolean; onClose: () => void }) {
           Anything that changes each time, such as which room. Use the same name in braces in the web address. Leave
           this empty if the address never changes.
         </p>
-        {params.map((p) => (
+        {params.map((p, i) => (
           <div class="row paramrow" key={p.id}>
             <input
               type="text"
               maxLength={40}
               placeholder="room"
-              aria-label="Detail name"
+              aria-label={"Detail " + (i + 1) + ", name"}
               autoCapitalize="none"
               value={p.name}
               onInput={(e) => edit(p.id, { name: e.currentTarget.value })}
             />
             <select
-              aria-label="Kind of value"
+              aria-label={"Detail " + (i + 1) + ", kind of value"}
               value={p.type}
               onChange={(e) => edit(p.id, { type: e.currentTarget.value })}
             >
@@ -303,7 +303,7 @@ function AddTool(props: { open: boolean; onClose: () => void }) {
             <label class="inline">
               <input
                 type="checkbox"
-                aria-label="Always needed"
+                aria-label={"Detail " + (i + 1) + ", always needed"}
                 checked={p.required}
                 onChange={(e) => edit(p.id, { required: e.currentTarget.checked })}
               />{" "}
@@ -313,11 +313,16 @@ function AddTool(props: { open: boolean; onClose: () => void }) {
               type="text"
               maxLength={200}
               placeholder="What it means (optional)"
-              aria-label="Description"
+              aria-label={"Detail " + (i + 1) + ", description"}
               value={p.description}
               onInput={(e) => edit(p.id, { description: e.currentTarget.value })}
             />
-            <button class="plain small" type="button" onClick={() => setParams(params.filter((x) => x.id !== p.id))}>
+            <button
+              class="plain small"
+              type="button"
+              aria-label={"Remove detail " + (i + 1)}
+              onClick={() => setParams(params.filter((x) => x.id !== p.id))}
+            >
               Remove
             </button>
           </div>

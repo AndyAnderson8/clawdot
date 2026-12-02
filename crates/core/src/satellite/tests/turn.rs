@@ -7,6 +7,18 @@ async fn start_with<T>(ears: T, handler: impl Fn(Ask) + Send + 'static) -> Peer
 where
     T: Transcriber + Send + Sync + 'static,
 {
+    start_with_settings(ears, handler, fast()).await
+}
+
+/// Like `start_with`, with the session's settings given.
+async fn start_with_settings<T>(
+    ears: T,
+    handler: impl Fn(Ask) + Send + 'static,
+    settings: Settings,
+) -> Peer
+where
+    T: Transcriber + Send + Sync + 'static,
+{
     let (near, far) = tokio::io::duplex(1 << 20);
     let (tx, mut rx) = mpsc::channel::<Ask>(4);
     tokio::spawn(async move {
@@ -19,7 +31,7 @@ where
         Arc::new(ears),
         Arc::new(Mouth),
         tx,
-        fast(),
+        settings,
     ));
     let mut p = Peer {
         io: near,
@@ -83,6 +95,39 @@ async fn progress_speech_plays_while_the_turn_works_and_the_follow_up_waits_for_
     p.send(&Message::PlaybackDone { id: None }).await;
     let after = until(&mut p, |m| *m == Message::StreamStart).await;
     assert!(after.contains(&Message::SetIndicator(Indicator::Listening)));
+}
+
+// REQ-AST-020, REQ-ESP-008: a speaker that plays no progress speech (an ESPHome device) asks with nowhere to send
+// it, so the first audio of the turn is the answer itself.
+#[tokio::test]
+async fn with_progress_speech_off_the_question_carries_no_progress_channel() {
+    let offered = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let seen = Arc::clone(&offered);
+    let mut p = start_with_settings(
+        Ears("check the runs"),
+        move |ask: Ask| {
+            seen.store(ask.progress.is_some(), Ordering::SeqCst);
+            if let Some(tx) = &ask.progress {
+                let _ = tx.send("Checking the runs.".into());
+            }
+            let _ = ask.reply.send(Answer {
+                say: "All done.".into(),
+                ..Answer::default()
+            });
+        },
+        Settings {
+            progress_speech: false,
+            ..fast()
+        },
+    )
+    .await;
+    speak(&mut p).await;
+    let first = until(&mut p, |m| matches!(m, Message::AudioStop)).await;
+    assert!(
+        !offered.load(Ordering::SeqCst),
+        "a progress channel was offered"
+    );
+    assert_eq!(samples(&first), "All done.".len() * 100, "{first:?}");
 }
 
 #[tokio::test]

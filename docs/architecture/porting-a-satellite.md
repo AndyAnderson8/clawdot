@@ -81,5 +81,6 @@ this is true, and keeps answering pings meanwhile). A port to new hardware can i
 
 Optional hardware lives in `satellite::hw` and is independent of the core and of the protocol: `Leds` (`LedState`), `Buttons`
 (`Talk`, `Mute`, `Stop`), and `AudioOut::capabilities()` (`duck`, `volume`, `stop`). Attach them with
-`AudioDevice::with_leds` and `with_buttons`; a board without them gets the `Null` versions. The `Mute` button is defined but
-not yet wired (the core owns mute, and reporting a hardware mute needs a `mute-changed` hook in the loop).
+`AudioDevice::with_leds` and `with_buttons`; a board without them gets the `Null` versions. The `Mute` button toggles a
+software mute on the device (the microphone is released) and the satellite reports it to the core as
+`clawdot.mute-changed`; it is never reported as a hardware mute.

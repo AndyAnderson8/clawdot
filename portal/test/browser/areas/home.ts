@@ -187,7 +187,7 @@ export async function shellAndHome(c: Ctx): Promise<void> {
       "each problem is listed",
     );
     await eq(`T.text('#attention h3')`, "3 things need your attention", "the band counts them");
-    await open("open", "", { statusExtra: { muted: true, quiet_hours: { set: true, active: true } } });
+    await open("open", "", { statusExtra: { muted: true, quiet_hours: { active: true } } });
     await b.until(`T.text('#statusline') === 'Muted.'`, "muted");
     await eq(
       `T.all('#attention li strong').map((x) => x.textContent).includes('Speaker muted') && T.all('#attention li strong').map((x) => x.textContent).includes('Quiet hours are on')`,

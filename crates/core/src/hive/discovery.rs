@@ -9,8 +9,8 @@
 //!
 //! What is checked on what arrives:
 //!
-//! * A packet whose source address is not loopback, private (RFC 1918) or link-local is dropped before it is
-//!   parsed, so an answer from the internet is never looked at.
+//! * A packet whose source address is not loopback, private (RFC 1918, or the shared space `100.64.0.0/10`) or
+//!   link-local is dropped before it is parsed, so an answer from the internet is never looked at.
 //! * A peer's address is the packet's source address, never a value taken from the packet. An address record in
 //!   the response is ignored, so a machine with several addresses is listed under the one it sent from.
 //! * The first address to announce an id keeps it until its record runs out, and only that address can say
@@ -92,23 +92,22 @@ impl Peers {
         }
     }
 
-    /// Add or refresh a peer. Returns false when the table is full and `p` is new, or when a live record for the
-    /// same id came from a different address (the first one is kept until it expires).
-    fn upsert(&mut self, p: Peer) -> bool {
+    /// Add or refresh a peer. Nothing changes when the table is full and `p` is new, or when a live record for
+    /// the same id came from a different address (the first one is kept until it expires).
+    fn upsert(&mut self, p: Peer) {
         // Records that ran out go first, or 32 stale entries would keep every new peer out until someone asked
-        // for the list.
+        // for the list. Every record left is live, so a known id here is a live one.
         self.map.retain(|_, q| q.expires > p.last_seen);
         match self.map.get(&p.id) {
-            Some(known) if known.address != p.address && known.expires > p.last_seen => {
+            Some(known) if known.address != p.address => {
                 let known = known.address;
-                self.conflict(&p.id.clone(), known, p.address);
-                return false;
+                self.conflict(&p.id, known, p.address);
+                return;
             }
-            None if self.map.len() >= MAX_PEERS => return false,
+            None if self.map.len() >= MAX_PEERS => return,
             _ => {}
         }
         self.map.insert(p.id.clone(), p);
-        true
     }
 
     /// A goodbye for `instance` from `from`. Only the address that announced it can withdraw it.
@@ -275,8 +274,15 @@ impl Config {
 #[derive(Debug)]
 pub struct Discovery {
     peers: Arc<Mutex<Peers>>,
-    stop: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<()>,
+    /// The socket, shared with the task, so that [`Discovery::stop`] can send the goodbye itself.
+    sock: Arc<UdpSocket>,
+    /// The goodbye (our records with TTL 0), or `None` when this node only browses.
+    bye: Option<Vec<u8>>,
+    /// Where the goodbye goes.
+    dests: Vec<SocketAddr>,
+    /// Ends the task, saying whether the goodbye is still to be sent; taken by the first stop. Dropping it ends
+    /// the task too.
+    stop: Mutex<Option<oneshot::Sender<bool>>>,
 }
 
 impl Discovery {
@@ -284,12 +290,17 @@ impl Discovery {
     #[must_use]
     pub fn start(socket: UdpSocket, cfg: Config) -> Self {
         let peers = Arc::new(Mutex::new(Peers::default()));
+        let sock = Arc::new(socket);
+        let bye = cfg.advert.as_ref().and_then(|a| a.response(0));
+        let dests = cfg.dests.clone();
         let (tx, rx) = oneshot::channel();
-        let task = tokio::spawn(run(socket, cfg, peers.clone(), rx));
+        tokio::spawn(run(Arc::clone(&sock), cfg, peers.clone(), rx));
         Self {
             peers,
-            stop: Some(tx),
-            task,
+            sock,
+            bye,
+            dests,
+            stop: Mutex::new(Some(tx)),
         }
     }
 
@@ -302,12 +313,35 @@ impl Discovery {
             .live(Instant::now())
     }
 
-    /// Send the goodbye and stop.
-    pub async fn shutdown(mut self) {
-        if let Some(tx) = self.stop.take() {
-            let _ = tx.send(());
+    /// Send the goodbye (our records with TTL 0, so other speakers forget this one now rather than when the
+    /// records run out) and end the task. Only the first call does anything.
+    ///
+    /// The goodbye is sent here, without waiting, rather than by the task: on the way out of the program the
+    /// runtime does not run the task again, so a goodbye left to it would never leave. A socket so new that the
+    /// runtime has not yet seen it ready cannot send without waiting; the task is then asked to send the goodbye,
+    /// which it does if the runtime goes on (otherwise the records run out on their own).
+    pub fn stop(&self) {
+        let Some(tx) = self
+            .stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        let mut unsent = false;
+        if let Some(bye) = &self.bye {
+            for d in &self.dests {
+                unsent |= self.sock.try_send_to(bye, *d).is_err();
+            }
         }
-        let _ = (&mut self.task).await;
+        let _ = tx.send(unsent);
+    }
+}
+
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -317,11 +351,13 @@ async fn send_all(sock: &UdpSocket, dests: &[SocketAddr], data: &[u8]) {
     }
 }
 
+/// The loop that announces, browses and answers until it is told to stop. The goodbye is [`Discovery::stop`]'s;
+/// the loop sends it only when the stop says it could not.
 async fn run(
-    sock: UdpSocket,
+    sock: Arc<UdpSocket>,
     cfg: Config,
     peers: Arc<Mutex<Peers>>,
-    mut stop: oneshot::Receiver<()>,
+    mut stop: oneshot::Receiver<bool>,
 ) {
     let announce = cfg.advert.as_ref().and_then(|a| a.response(RECORD_TTL));
     let query = dns::browse_query();
@@ -357,7 +393,14 @@ async fn run(
             }
         };
         tokio::select! {
-            _ = &mut stop => break,
+            unsent = &mut stop => {
+                if matches!(unsent, Ok(true))
+                    && let Some(bye) = cfg.advert.as_ref().and_then(|a| a.response(0))
+                {
+                    send_all(&sock, &cfg.dests, &bye).await;
+                }
+                break;
+            }
             () = sleep => {}
             got = sock.recv_from(&mut buf) => {
                 let Ok((n, from)) = got else { continue };
@@ -368,9 +411,6 @@ async fn run(
                 on_datagram(&sock, &cfg, &peers, announce.as_deref(), &mut last_response, &msg, from.ip()).await;
             }
         }
-    }
-    if let Some(bye) = cfg.advert.as_ref().and_then(|a| a.response(0)) {
-        send_all(&sock, &cfg.dests, &bye).await;
     }
 }
 
@@ -503,6 +543,8 @@ mod tests {
             "172.16.0.9",
             "192.168.1.7",
             "169.254.3.4",
+            // The shared address space (Tailscale, carrier-grade NAT) is private by the one rule in `netpolicy`.
+            "100.64.0.1",
             "::1",
             "fd00::5",
             "fe80::1",
@@ -513,7 +555,7 @@ mod tests {
             "8.8.8.8",
             "203.0.113.9",
             "172.32.0.1",
-            "100.64.0.1",
+            "100.128.0.1",
             "2001:db8::1",
         ] {
             assert!(!source_is_local(bad.parse().unwrap()), "{bad}");
@@ -724,9 +766,44 @@ mod tests {
         assert!(seen_by_a[0].address.is_loopback());
         assert_eq!(b.peers()[0].id, id_a);
         // b stops: its goodbye removes it from a at once, not after the TTL.
-        b.shutdown().await;
+        b.stop();
         assert!(until(|| a.peers().is_empty()).await);
-        a.shutdown().await;
+        a.stop();
+    }
+
+    // REQ-CFG-085: on the way out the runtime does not run the discovery task again, so the goodbye is sent by
+    // `stop` itself. Here the runtime is not running at all when `stop` is called.
+    #[test]
+    fn stop_sends_the_goodbye_without_the_task() {
+        let ears = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        ears.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let to = ears.local_addr().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (ad, id) = advert(0xd4, 3335, None);
+        let d = rt.block_on(async {
+            let (s, _) = socket().await;
+            let mut c = cfg(ad, id, to);
+            c.browse = false;
+            let d = Discovery::start(s, c);
+            // Let the task send its first announcement.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            d
+        });
+        d.stop();
+        let mut buf = [0u8; 2048];
+        let goodbye = loop {
+            let n = ears.recv(&mut buf).expect("the goodbye arrives");
+            let msg = dns::parse(&buf[..n]).unwrap();
+            if msg.records.iter().any(|r| r.name == SERVICE && r.ttl == 0) {
+                break msg;
+            }
+        };
+        assert!(goodbye.response);
+        drop(d);
+        drop(rt);
     }
 
     #[tokio::test]
@@ -741,7 +818,7 @@ mod tests {
         cb.browse = false;
         let b = Discovery::start(sb, cb);
         assert!(until(|| a.peers().iter().any(|p| p.id == id_b)).await);
-        a.shutdown().await;
-        b.shutdown().await;
+        a.stop();
+        b.stop();
     }
 }

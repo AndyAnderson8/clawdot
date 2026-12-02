@@ -1,9 +1,11 @@
 //! Per-source connection caps, shared by the HTTP and satellite listeners.
 //!
 //! A global connection limit alone lets one host open every slot and send nothing (threat T12). This
-//! caps how many connections a single address may hold, so a flood from one machine leaves room for
-//! the others. The table holds one small entry per address with an open connection and is emptied as
-//! connections close, so it cannot grow past the global connection limit (REQ-NFR-110).
+//! caps how many connections a single source may hold, so a flood from one machine leaves room for
+//! the others. A source is an IPv4 address, or an IPv6 /64 prefix (see [`source_key`]): one host can take
+//! as many addresses in its /64 as it likes (privacy addresses), so counting each IPv6 address on its own
+//! would let it fill every slot. The table holds one small entry per source with an open connection and
+//! is emptied as connections close, so it cannot grow past the global connection limit (REQ-NFR-110).
 
 use crate::sched::Ts;
 use std::collections::HashMap;
@@ -35,35 +37,57 @@ where
     }
 }
 
-/// How many connections each address may hold at once.
+/// How many connections each source (an IPv4 address or an IPv6 /64, [`source_key`]) may hold at once.
 #[derive(Debug)]
 pub struct IpLimiter {
     max: usize,
+    /// Count an IPv6 address by its /64 ([`source_key`]) rather than as itself.
+    by_prefix: bool,
     counts: Mutex<HashMap<IpAddr, usize>>,
 }
 
-/// Held while a connection is open; releases the address's slot on drop.
+/// Held while a connection is open; releases the source's slot on drop.
 #[derive(Debug)]
 pub struct IpGuard {
     limiter: Arc<IpLimiter>,
+    /// The source the slot was taken under ([`source_key`]), not the full address.
     ip: IpAddr,
 }
 
 impl IpLimiter {
-    /// A limiter allowing `max` simultaneous connections per address (at least 1).
+    /// A limiter allowing `max` simultaneous connections per source (at least 1), where every IPv6 address of
+    /// one /64 is one source. For a port that the internet may reach (the portal).
     #[must_use]
     pub fn new(max: usize) -> Arc<Self> {
         Arc::new(Self {
             max: max.max(1),
+            by_prefix: true,
             counts: Mutex::new(HashMap::new()),
         })
     }
 
-    /// Take a slot for `ip`, or `None` when that address already holds its share.
+    /// A limiter allowing `max` simultaneous connections per address (at least 1). For a port that only the home
+    /// network uses (satellites): every device of one home shares its /64, so counting by prefix would let only
+    /// `max` speakers connect at all.
+    #[must_use]
+    pub fn per_address(max: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max: max.max(1),
+            by_prefix: false,
+            counts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Take a slot for `ip`, or `None` when its source already holds its share. An IPv4 address seen through a
+    /// dual-stack socket is the same host, and every IPv6 address of one /64 is the same source, as they are
+    /// for the failure budgets ([`FailureLimiter`]).
     #[must_use]
     pub fn try_acquire(self: &Arc<Self>, ip: IpAddr) -> Option<IpGuard> {
-        // An IPv4 address seen through a dual-stack socket is the same host.
-        let ip = ip.to_canonical();
+        let ip = if self.by_prefix {
+            source_key(ip)
+        } else {
+            ip.to_canonical()
+        };
         let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         let n = counts.entry(ip).or_insert(0);
         if *n >= self.max {
@@ -76,7 +100,7 @@ impl IpLimiter {
         })
     }
 
-    /// Addresses currently holding at least one connection.
+    /// Sources currently holding at least one connection.
     #[must_use]
     pub fn tracked(&self) -> usize {
         self.counts
@@ -483,5 +507,47 @@ mod tests {
         let l = IpLimiter::new(1);
         let _g = l.try_acquire(ip("192.168.1.5")).unwrap();
         assert!(l.try_acquire(ip("::ffff:192.168.1.5")).is_none());
+    }
+
+    // Threat T12, REQ-NFR-110: one host with many IPv6 privacy addresses in its /64 holds one share of the
+    // connection slots, not one share per address, as the failure budgets already count it.
+    #[test]
+    fn the_addresses_of_one_ipv6_prefix_share_one_connection_share() {
+        let l = IpLimiter::new(2);
+        let _a = l.try_acquire(ip("2001:db8:1:2::1")).unwrap();
+        let b = l
+            .try_acquire(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd"))
+            .unwrap();
+        assert!(
+            l.try_acquire(ip("2001:db8:1:2::3")).is_none(),
+            "a third address in the same /64 is refused"
+        );
+        assert_eq!(l.tracked(), 1, "the /64 is one source");
+        assert!(
+            l.try_acquire(ip("2001:db8:1:3::1")).is_some(),
+            "another /64 has its own share"
+        );
+        drop(b);
+        assert!(
+            l.try_acquire(ip("2001:db8:1:2::4")).is_some(),
+            "a closed connection frees the prefix's slot"
+        );
+    }
+
+    #[test]
+    fn the_satellite_limiter_counts_each_address_of_a_home_on_its_own() {
+        // Every speaker of one home shares its /64; counting by prefix would let only `max` connect at all.
+        let l = IpLimiter::per_address(1);
+        let _a = l.try_acquire(ip("2001:db8:1:2::1")).unwrap();
+        assert!(l.try_acquire(ip("2001:db8:1:2::2")).is_some());
+        assert!(
+            l.try_acquire(ip("2001:db8:1:2::1")).is_none(),
+            "one address still has one share"
+        );
+        let _v4 = l.try_acquire(ip("192.168.0.5")).unwrap();
+        assert!(
+            l.try_acquire(ip("::ffff:192.168.0.5")).is_none(),
+            "an IPv4 address seen through a dual-stack socket is the same address"
+        );
     }
 }

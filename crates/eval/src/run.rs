@@ -161,7 +161,6 @@ fn scenario_config(s: &Scenario) -> TurnConfig {
     let d = TurnConfig::default();
     TurnConfig {
         model: "eval-model".into(),
-        summary_model: Some("eval-summary-model".into()),
         allow_destructive: s.setup.allow_destructive,
         max_tool_loops: s.setup.max_tool_loops.unwrap_or(d.max_tool_loops),
         max_tool_calls: s.setup.max_tool_calls.unwrap_or(d.max_tool_calls),

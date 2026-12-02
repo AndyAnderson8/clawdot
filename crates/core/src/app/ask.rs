@@ -188,7 +188,8 @@ impl Core {
         true
     }
 
-    /// Whether a caller is waiting on this event (tests, diagnostics).
+    /// Whether a caller is waiting on this event. For tests.
+    #[cfg(test)]
     #[must_use]
     pub fn ask_pending(&self, event_id: u64) -> bool {
         self.asks().iter().any(|p| p.event_id == event_id)

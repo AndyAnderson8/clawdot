@@ -3,7 +3,7 @@
 //! What the daemon declares is what the board file allows **and** what this build implements. A capability that
 //! is absent is declared absent with its documented equivalent; nothing is faked (REQ-DEV-013).
 
-use crate::board_file::{BoardFile, ButtonSource, DuckKind, LedDriverKind, MuteKind, UpdateMode};
+use crate::board_file::{BoardFile, ButtonSource, LedDriverKind, MuteKind, UpdateMode};
 use clawdot_protocol::message::{AudioCodec, Capabilities};
 
 /// What this build of the daemon implements. Raised as features are added; a board file cannot declare more.
@@ -200,7 +200,9 @@ impl Capability {
                 "the portal Stop control and the stop-playback command, acted on locally first"
             }
             Self::FollowUp => "wake word or push-to-talk again for each turn",
-            Self::DuckOwn => "always present: the daemon scales its own audio",
+            Self::DuckOwn => {
+                "one sound at a time: no tone plays over a reply, so none of the daemon's own audio is under the assistant's voice"
+            }
             Self::DuckOthers => "pause the other source while the agent speaks, then resume",
             Self::QuietHours => "always present",
             Self::WakeWord => "core-side detection on the uplink stream, or push-to-talk",
@@ -230,17 +232,14 @@ pub struct Declared {
 
 impl Declared {
     /// Work out what is present: allowed by the board file and implemented by `build`.
+    ///
+    /// Neither kind of ducking is declared. Audio out has a `duck` hook (`GainOut` scales by it), but nothing in
+    /// the daemon calls it: the daemon plays one sound at a time and controls no other audio, so there is nothing
+    /// to lower. Declaring it would be faking it (REQ-DEV-013); the report gives the equivalent instead.
     #[must_use]
     pub fn from_board(board: &BoardFile, build: Build) -> Self {
         use Capability as C;
-        let mut present = vec![
-            C::Tone,
-            C::Mute,
-            C::LocalStop,
-            C::FollowUp,
-            C::DuckOwn,
-            C::QuietHours,
-        ];
+        let mut present = vec![C::Tone, C::Mute, C::LocalStop, C::FollowUp, C::QuietHours];
         let mut not_implemented = Vec::new();
         let mut gate = |cap: Capability, wanted: bool, implemented: bool, why: &'static str| {
             if wanted && implemented {
@@ -279,12 +278,6 @@ impl Declared {
             board.mute.kind == MuteKind::Hardware,
             true,
             "",
-        );
-        gate(
-            C::DuckOthers,
-            board.audio.playback.duck == DuckKind::Mixer,
-            false,
-            "mixer ducking needs the ALSA backend",
         );
         gate(
             C::WakeWord,
@@ -341,14 +334,7 @@ impl Declared {
     pub fn software_only() -> Self {
         use Capability as C;
         Self {
-            present: vec![
-                C::Tone,
-                C::Mute,
-                C::LocalStop,
-                C::FollowUp,
-                C::DuckOwn,
-                C::QuietHours,
-            ],
+            present: vec![C::Tone, C::Mute, C::LocalStop, C::FollowUp, C::QuietHours],
             not_implemented: Vec::new(),
             mute_kind: MuteKind::None,
             update: UpdateMode::Manual,
@@ -461,14 +447,42 @@ mod tests {
             for cap in Capability::ALL {
                 assert!(!cap.equivalent().is_empty());
                 // Audio has no equivalent: a board without it is unsupported, and this build cannot open the
-                // Dot's ALSA devices yet (see the next test).
+                // Dot's ALSA devices yet (see the next test). Ducking of the daemon's own audio is delivered
+                // through its equivalent (one sound at a time), which the daemon tests show.
                 if cap.class() == Class::Required
                     && !d.has(cap)
-                    && !matches!(cap, Capability::AudioIn | Capability::AudioOut)
+                    && !matches!(
+                        cap,
+                        Capability::AudioIn | Capability::AudioOut | Capability::DuckOwn
+                    )
                 {
                     panic!("{} is required but absent", cap.name());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn req_dev_013_req_dev_016_ducking_is_not_declared_because_nothing_ducks() {
+        // Nothing in the daemon calls the `duck` hook, so declaring either kind of ducking would be a fake.
+        for d in [
+            Declared::from_board(&board(DESKTOP), Build::CURRENT),
+            Declared::from_board(&board(DOT), Build::CURRENT),
+            Declared::software_only(),
+        ] {
+            assert!(!d.has(Capability::DuckOwn));
+            assert!(!d.has(Capability::DuckOthers));
+            let r = d.report();
+            let own = r.lines().find(|l| l.starts_with("duck_own ")).unwrap();
+            assert!(
+                own.contains("absent") && own.contains("one sound at a time"),
+                "{own}"
+            );
+            let others = r.lines().find(|l| l.starts_with("duck_others ")).unwrap();
+            assert!(
+                others.contains("absent") && others.contains("pause the other source"),
+                "{others}"
+            );
         }
     }
 

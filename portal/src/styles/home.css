@@ -192,17 +192,6 @@
 .chartnote {
   margin: var(--spacing-2) 0 0;
 }
-.dot {
-  display: inline-block;
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 50%;
-  margin-right: var(--spacing-2);
-  background: var(--color-text-warning);
-}
-.dot.ok {
-  background: var(--color-live);
-}
 @media (max-width: 40rem) {
   .device {
     flex-direction: column;

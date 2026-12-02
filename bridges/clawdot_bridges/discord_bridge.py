@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .announce import AnnounceClient, BridgeError, Busy, Refused, require_env
+from .announce import EXIT_REFUSED, AnnounceClient, BridgeError, Busy, Refused, require_env
 from .filters import KeywordFilter, cap_priority, load_config, priority_name
 from .limits import Dedupe, TokenBucket
 from .sanitize import clean_name, clean_text
@@ -131,17 +131,22 @@ class Rules:
         return Say(text=text, title=f"{who} in {where}", priority=cap_priority(wanted, self.s.max_priority)), "ok"
 
 
-def deliver(rules: Rules, client: AnnounceClient, m: Incoming) -> str:
-    say, why = rules.decide(m)
-    if say is None:
-        return f"ignored: {why}"
+def send(settings: Settings, client: AnnounceClient, say: Say) -> str:
+    """Post one decided message. It blocks, so the Discord glue runs it in a worker thread."""
     try:
         out = client.say(
-            say.text, source=rules.s.source, title=say.title, priority=say.priority, ttl_secs=rules.s.ttl_secs
+            say.text, source=settings.source, title=say.title, priority=say.priority, ttl_secs=settings.ttl_secs
         )
     except Busy:
         return "dropped: ClawDot is busy"
     return out.detail
+
+
+def deliver(rules: Rules, client: AnnounceClient, m: Incoming) -> str:
+    say, why = rules.decide(m)
+    if say is None:
+        return f"ignored: {why}"
+    return send(rules.s, client, say)
 
 
 def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
@@ -155,6 +160,7 @@ def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
     intents = discord.Intents.default()
     intents.message_content = True
     bot = discord.Client(intents=intents)
+    refused = False
 
     @bot.event
     async def on_ready() -> None:
@@ -162,6 +168,7 @@ def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
 
     @bot.event
     async def on_message(msg: discord.Message) -> None:
+        nonlocal refused
         if msg.author == bot.user or msg.channel.id not in settings.channels:
             return
         incoming = Incoming(
@@ -173,13 +180,20 @@ def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
             content=msg.content or "",
             mentions_bot=bot.user is not None and bot.user in msg.mentions,
         )
+        # The rules run here, on the event loop: their rate limit and repeat memory are not safe to share
+        # between threads.
+        say, why = rules.decide(incoming)
+        if say is None:
+            log.info("#%s: ignored: %s", incoming.channel_id, why)
+            return
         try:
             # urllib blocks, so keep it off the event loop that also answers Discord's heartbeats.
             import asyncio
 
-            result = await asyncio.get_running_loop().run_in_executor(None, deliver, rules, client, incoming)
+            result = await asyncio.get_running_loop().run_in_executor(None, send, settings, client, say)
         except Refused as e:
             log.error("%s", e)
+            refused = True
             await bot.close()
             return
         except BridgeError as e:
@@ -187,8 +201,12 @@ def run(settings: Settings, client: AnnounceClient, discord_token: str) -> int:
             return
         log.info("#%s: %s", incoming.channel_id, result)
 
-    bot.run(discord_token, log_handler=None)
-    return 0
+    try:
+        bot.run(discord_token, log_handler=None)
+    except discord.LoginFailure:
+        log.error("Discord refused DISCORD_TOKEN; check the bot token")
+        return EXIT_REFUSED
+    return EXIT_REFUSED if refused else 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -22,6 +22,7 @@ export async function settingsAbout(c: Ctx): Promise<void> {
     HTMLAnchorElement.prototype.click = function () { window.__names = (window.__names || []).concat(this.download); };
   })()`);
     await eq(`T.q('#tologs').getAttribute('href')`, "#/logs/problems", "troubleshooting points to the logs");
+    await eq(`T.q('#exportdl').labels.length`, 0, "the backup button keeps its own name, Download backup");
     // export what is saved here
     await T(`click('#exportdl')`);
     await b.until(`window.__files.length === 1`, "settings offered as a file");

@@ -36,7 +36,6 @@
 //! Text from agents is untrusted: the page renders it as text only (Preact text children, never HTML injection), and the response carries a
 //! strict Content-Security-Policy as a second line of defence.
 
-use crate::admin;
 use crate::app::Core;
 use crate::extensions::ExtOp;
 use hyper::body::Incoming;
@@ -313,8 +312,8 @@ pub(crate) async fn handle(
     Some(match route.id {
         Id::AuthState => {
             let mut state = core.admin_state();
-            state["peer_private"] = json!(admin::is_private(peer));
-            if !admin::is_private(peer) {
+            state["peer_private"] = json!(crate::netpolicy::is_private_ip(peer));
+            if !crate::netpolicy::is_private_ip(peer) {
                 // Whether the reset window is open is for the local network only.
                 state["reset_window_secs"] = json!(0);
             }

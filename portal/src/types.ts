@@ -33,9 +33,8 @@ export interface HardwareInfo {
 
 export interface Status {
   hardware?: HardwareInfo;
-  realtime?: { configured?: boolean; active?: boolean; last_error?: string | null };
+  realtime?: { active?: boolean; last_error?: string | null };
   clock_valid?: boolean;
-  satellites?: number;
   llm?: { configured?: boolean; model?: string | null };
   usage?: {
     requests_today: number;
@@ -50,7 +49,7 @@ export interface Status {
   speaker?: { connected?: boolean; available?: boolean; name?: string; state?: SpeakerState };
   voice?: { configured?: boolean };
   muted?: boolean;
-  quiet_hours?: { set?: boolean; active?: boolean };
+  quiet_hours?: { active?: boolean };
 }
 
 /** Why the device would not speak a test phrase (REQ-CFG-070). */
@@ -69,8 +68,6 @@ export interface AgentEvent {
 export interface Endpoint {
   name: string;
   adapter: string;
-  enabled: boolean;
-  created_at: number;
   /** What the speaker calls this webhook when it reads a message out; none means its name. */
   spoken_name?: string | null;
   /** The adapter's set-up lines, as `clawdot --create-endpoint` prints them, with `{public}`, `{endpoint}` and `{token}` unfilled. */
@@ -111,7 +108,6 @@ export interface Tool {
   enabled: boolean;
   confirm: boolean;
   source: "builtin" | "http" | "mcp" | string;
-  origin?: string;
   server?: string;
   deletable?: boolean;
   /** The risk tier in force, the one it was declared with, whether the portal changed it, and what may be chosen. */
@@ -126,9 +122,7 @@ export interface McpServer {
   enabled: boolean;
   connected: boolean;
   deletable?: boolean;
-  origin?: string;
   error?: string;
-  token_env?: string;
   tools: Tool[];
   /** Tools the source offers that are new or changed since they were approved. They are off until accepted. */
   needs_review?: ToolToReview[];
@@ -137,7 +131,6 @@ export interface McpServer {
 export interface ToolToReview {
   name: string;
   description: string;
-  reason: string;
   reason_text: string;
   arguments: string[];
 }
@@ -196,8 +189,6 @@ export interface SettingField {
   choices?: string[];
   /** A change applies without a restart. */
   live: boolean;
-  /** Settings of one group are applied together. */
-  group: string;
   saved?: boolean;
   ignored?: boolean;
 }
@@ -208,8 +199,8 @@ export interface Settings {
   /** The speech service's key: whether one is in place, and the masked end of a pasted one. Never the key. */
   speech?: { key_present?: boolean; key_hint?: string | null };
   /** Realtime voice: whether it can run, whether this build has it, and the masked end of a pasted key. */
-  realtime?: { configured?: boolean; built?: boolean; provider?: string; key_hint?: string | null };
-  voice_info?: { language?: string; stt_model?: string; tts_model?: string; provider?: string | null };
+  realtime?: { configured?: boolean; built?: boolean; key_hint?: string | null };
+  voice_info?: { stt_model?: string; tts_model?: string; provider?: string | null };
   speech_configured?: boolean;
   speakers_listen?: string;
   note?: string;
@@ -219,25 +210,21 @@ export interface Settings {
 export interface AuditRecord {
   id: number;
   ts: number;
-  turn: number;
   trigger: string;
   tool: string;
   tier: string;
   args: unknown;
   decision: string;
-  held_id?: number;
   dry_run?: boolean;
   status?: string;
   result?: string;
   detail?: string;
-  turn_cost_usd?: number;
-  note?: string;
 }
 export interface AuditPage {
   records: AuditRecord[];
   next_before: number | null;
-  log: { bytes: number; max_file_bytes: number; corrupt_lines: number; write_errors: number };
-  policy: { dry_run: boolean; max_actions_per_day: number; max_costly_per_day: number };
+  log: { max_file_bytes: number; corrupt_lines: number; write_errors: number };
+  policy: { dry_run: boolean };
 }
 
 export interface Note {
@@ -248,7 +235,7 @@ export interface Note {
 export interface NotesList {
   enabled: boolean;
   notes: Note[];
-  limits: { max_notes: number; max_note_chars: number; max_total_bytes: number };
+  limits: { max_notes: number; max_note_chars: number };
 }
 
 export interface WebhookToken {
@@ -260,14 +247,12 @@ export interface ConnectionTest {
 }
 
 export interface BuildInfo {
-  version: string;
   profile: string;
   os: string;
   arch: string;
   features: string[];
 }
 export interface About {
-  version: string;
   build?: BuildInfo;
   changelog: string;
 }
@@ -286,13 +271,11 @@ export interface UpdateRelease {
   version: string;
   notes: string;
   page: string;
-  published: string;
 }
 export interface UpdateStatus {
   current: string;
   enabled: boolean;
   source: string;
-  checking: boolean;
   last_checked: number | null;
   error: string | null;
   available: boolean;
@@ -303,5 +286,4 @@ export interface UpdateStatus {
   /** Empty when idle; otherwise downloading, verifying, installing, installed, restarting or failed. */
   phase: string;
   apply_error: string | null;
-  installed: string | null;
 }

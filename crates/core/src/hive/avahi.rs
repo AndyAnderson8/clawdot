@@ -13,21 +13,6 @@ use super::dns::Advert;
 use std::io;
 use std::path::PathBuf;
 
-/// Something that makes this speaker findable. The native responder is built into the discovery loop because
-/// it shares the loop's socket; this trait is the seam for responders that live outside the process.
-pub trait Announcer: Send {
-    /// Start or update the announcement.
-    ///
-    /// # Errors
-    /// When the announcement cannot be made.
-    fn announce(&mut self, advert: &Advert) -> io::Result<()>;
-    /// Take the announcement down.
-    ///
-    /// # Errors
-    /// When the announcement cannot be removed.
-    fn withdraw(&mut self) -> io::Result<()>;
-}
-
 /// Where Avahi looks for static service definitions.
 pub const DEFAULT_FILE: &str = "/etc/avahi/services/clawdot.service";
 
@@ -76,15 +61,23 @@ pub fn service_xml(advert: &Advert) -> String {
     x
 }
 
-impl Announcer for AvahiFile {
-    fn announce(&mut self, advert: &Advert) -> io::Result<()> {
+impl AvahiFile {
+    /// Start or update the announcement.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn announce(&mut self, advert: &Advert) -> io::Result<()> {
         // Written beside the target and renamed, so the daemon never reads half a file.
         let tmp = self.path.with_extension("service.tmp");
         std::fs::write(&tmp, service_xml(advert))?;
         std::fs::rename(&tmp, &self.path)
     }
 
-    fn withdraw(&mut self) -> io::Result<()> {
+    /// Take the announcement down. A file that is already gone is not an error.
+    ///
+    /// # Errors
+    /// When the file cannot be removed.
+    pub fn withdraw(&mut self) -> io::Result<()> {
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),

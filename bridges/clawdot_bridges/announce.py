@@ -12,6 +12,11 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+#: Exit status of a bridge whose token was refused, by ClawDot or by the service it listens to. Retrying will not
+#: help until the token is fixed, so the service units do not restart on it (nor on 2, bad settings); 1, an
+#: unexpected error such as a network failure at start-up, is restarted.
+EXIT_REFUSED = 3
+
 
 class BridgeError(Exception):
     """A failure with a message that is safe to log (it never contains a token)."""
@@ -36,6 +41,22 @@ def require_env(name: str) -> str:
     if not value:
         raise BridgeError(f"set the environment variable {name}")
     return value
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Neither ClawDot's announce API nor ntfy redirects. urllib would follow one and carry the ``Authorization``
+    header to the new address, another host or plain http included, so a redirect is an ``HTTPError`` instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
+def urlopen(req: urllib.request.Request, timeout: float):
+    """``urllib.request.urlopen`` that never follows a redirect."""
+    return _OPENER.open(req, timeout=timeout)
 
 
 class AnnounceClient:
@@ -69,7 +90,7 @@ class AnnounceClient:
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._token}"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+            with urlopen(req, timeout=self.timeout) as resp:
                 answer = json.load(resp)
         except urllib.error.HTTPError as e:
             e.close()
@@ -77,6 +98,8 @@ class AnnounceClient:
                 raise Refused("ClawDot refused the token (401): is it current and the endpoint on?") from None
             if e.code == 429:
                 raise Busy("ClawDot says too many requests (429)") from None
+            if 300 <= e.code < 400:
+                raise BridgeError(f"ClawDot answered with a redirect (HTTP {e.code}), which is not followed") from None
             raise BridgeError(f"ClawDot answered HTTP {e.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise BridgeError("could not reach ClawDot") from None

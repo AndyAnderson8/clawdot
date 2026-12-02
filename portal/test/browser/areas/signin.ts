@@ -23,6 +23,12 @@ export async function signIn(c: Ctx): Promise<void> {
     await open("password");
     await b.until(`!!T.q('#login')`, "sign-in");
     await eq(`T.q('#windowform') === null`, true, "closed window: nothing offered");
+    // The page asks again every few seconds: a window opened at the speaker shows up without a reload, and goes
+    // again when it closes.
+    mock.state["window"] = 240;
+    await b.until(`!!T.q('#windowform')`, "open window: the form shows without a reload", 10000);
+    mock.state["window"] = 0;
+    await b.until(`T.q('#windowform') === null`, "closed again: the form goes", 10000);
     mock.state["window"] = 240;
     await b.goto(mock.url + "/");
     await b.ev(HELPERS);

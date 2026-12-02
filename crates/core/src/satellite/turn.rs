@@ -105,8 +105,15 @@ where
         let speaker = self.speaker_id.clone();
         let cancel = CancelToken::new();
         st.turn_cancel = Some(cancel.clone());
-        let (progress_tx, rx) = mpsc::unbounded_channel();
-        st.progress_rx = Some(rx);
+        // Plan and progress phrases are given somewhere to go only on a speaker that plays them (see `Settings`).
+        let progress_tx = if self.settings.progress_speech {
+            let (tx, rx) = mpsc::unbounded_channel();
+            st.progress_rx = Some(rx);
+            Some(tx)
+        } else {
+            st.progress_rx = None;
+            None
+        };
         st.work = Some(Box::pin(async move {
             let effects = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&effects);
@@ -119,7 +126,7 @@ where
                         speaker,
                         text,
                         reply: tx,
-                        progress: Some(progress_tx),
+                        progress: progress_tx,
                         cancel,
                     })
                     .await

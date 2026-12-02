@@ -722,11 +722,14 @@ impl McpClient {
         self.servers.iter().any(|s| s.def.name == name)
     }
 
-    /// Connect one more server while running (the portal, REQ-CFG-033). On failure nothing is added.
+    /// Connect one more server in one step, for tests: [`Self::prepare_server`], [`PendingServer::load`] and
+    /// [`Self::install_server`] in a row. The portal (REQ-CFG-033) runs those three itself, with the network
+    /// half in a task (ADR-0021). On failure nothing is added.
     ///
     /// # Errors
     /// An invalid or duplicate definition, a credential variable that is not set, or a server that cannot be
     /// used, each with a message that says what to fix.
+    #[cfg(test)]
     pub async fn add_server(
         &mut self,
         def: ServerDef,

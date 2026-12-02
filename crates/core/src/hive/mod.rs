@@ -8,14 +8,15 @@ mod discovery;
 mod dns;
 pub mod identity;
 
-pub use avahi::{Announcer, AvahiFile, DEFAULT_FILE as AVAHI_FILE};
-pub use discovery::{Config as DiscoveryConfig, Discovery, MAX_PEERS, Peer, bind_multicast};
+pub use avahi::{AvahiFile, DEFAULT_FILE as AVAHI_FILE};
+pub use discovery::{Config as DiscoveryConfig, Discovery, bind_multicast};
 pub use dns::Advert;
 pub use identity::Identity;
 
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use std::time::Instant;
 
@@ -79,8 +80,9 @@ pub struct Hive {
     mode: Mode,
     port: u16,
     discovery: Option<Discovery>,
-    /// The Avahi service file, kept for as long as the hive lives.
-    _avahi: Option<AvahiFile>,
+    /// The Avahi service file this speaker wrote, until [`Hive::stop`] removes it. Nothing removes it on a
+    /// crash: Avahi then announces a speaker that is not running until the file is deleted.
+    avahi: Mutex<Option<AvahiFile>>,
 }
 
 /// The advertisement for `id`. The TXT set is exactly `v`, `id`, `p`, plus `n` only if the owner opted in.
@@ -173,13 +175,33 @@ pub fn start(dir: &Path, opts: &Options) -> Started {
             mode: opts.mode.clone(),
             port: opts.port,
             discovery,
-            _avahi: avahi,
+            avahi: Mutex::new(avahi),
         }),
         problem,
     }
 }
 
 impl Hive {
+    /// Take this speaker off the network on an orderly stop (REQ-CFG-085): the native responder sends its goodbye
+    /// (TTL 0), so other speakers forget this one at once, and in `avahi` mode the service file is removed, so the
+    /// system's Avahi stops announcing a speaker that is gone. Takes `&self` because the core keeps the hive for
+    /// the life of the process; a second call does nothing.
+    pub fn stop(&self) {
+        if let Some(d) = &self.discovery {
+            d.stop();
+        }
+        let file = self
+            .avahi
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut f) = file
+            && let Err(e) = f.withdraw()
+        {
+            crate::diag::warn(&format!("hive: cannot remove the Avahi service file: {e}"));
+        }
+    }
+
     /// The body of `GET /api/hive/peers`. No secret is in it: the private key never leaves `identity`, and the
     /// public key and id are public by design.
     #[must_use]
@@ -229,6 +251,60 @@ mod tests {
         );
         assert!(Mode::parse("avahi:").is_err());
         assert!(Mode::parse("on").is_err());
+    }
+
+    // REQ-CFG-085: an orderly stop takes the speaker off the network: the native responder's goodbye goes out
+    // and the Avahi service file is removed. A second stop does nothing.
+    #[tokio::test]
+    async fn stop_sends_the_goodbye_and_removes_the_avahi_file() {
+        use std::time::Duration;
+        let dir = crate::store::testutil::TempDir::new("hive-stop");
+        let identity = Identity::open(&dir.0).unwrap();
+        let advert = advert_for(identity.id(), 3335, None, None);
+        let path = dir.0.join("clawdot.service");
+        let mut file = AvahiFile::new(&path);
+        file.announce(&advert).unwrap();
+        let ears = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let sock = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let discovery = Discovery::start(
+            sock,
+            DiscoveryConfig {
+                advert: Some(advert),
+                own_id: Some(identity.id().to_owned()),
+                dests: vec![ears.local_addr().unwrap()],
+                browse: false,
+                query_cap: Duration::from_secs(1),
+            },
+        );
+        let hive = Hive {
+            identity,
+            mode: Mode::Avahi(path.clone()),
+            port: 3335,
+            discovery: Some(discovery),
+            avahi: Mutex::new(Some(file)),
+        };
+        assert!(path.exists());
+        hive.stop();
+        assert!(!path.exists(), "the service file is gone");
+        let mut buf = [0u8; 2048];
+        let goodbye = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let n = ears.recv(&mut buf).await.unwrap();
+                if let Some(m) = dns::parse(&buf[..n])
+                    && m.records.iter().any(|r| r.ttl == 0)
+                {
+                    return m;
+                }
+            }
+        })
+        .await
+        .expect("the goodbye arrives");
+        assert!(goodbye.response);
+        hive.stop();
     }
 
     #[test]

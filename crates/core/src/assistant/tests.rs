@@ -332,6 +332,78 @@ fn dismiss_and_snooze_apply_to_the_open_event() {
     );
 }
 
+// REQ-TMR-004, REQ-TMR-002: "snooze" while an alarm rings snoozes the alarm, not the open agent event. The snooze
+// is a countdown that rings again with the alarm's label; a length outside 1 minute to 1 hour is refused and the
+// alarm stays ringing. Once nothing rings, "snooze" is about the agent event again (REQ-INB-007).
+#[test]
+fn a_ringing_alarm_is_snoozed_by_voice_and_the_open_event_is_left_alone() {
+    let (mut a, clock, core) = setup(true);
+    let core = core.unwrap();
+    let (_, token) = core.create_endpoint("claude-code", "claude-code").unwrap();
+    core.ingest_hook(
+        "claude-code",
+        &token,
+        LOCALHOST_PEER,
+        STOP_PAYLOAD.as_bytes(),
+    )
+    .unwrap();
+    let id = core.next_announcement(true, 0).unwrap().event.id;
+    core.mark_announced(&[id]);
+    say(&mut a, "set an alarm for 3 pm");
+    clock.0.store(utc(2026, 11, 7, 15, 0), Ordering::Relaxed);
+    let fired = a.tick();
+    assert_eq!((fired.len(), fired[0].kind), (1, Kind::Alarm));
+    assert_eq!(
+        say(&mut a, "snooze for two hours"),
+        "Sorry, I can snooze for 1 minute to 1 hour."
+    );
+    assert_eq!(
+        say(&mut a, "snooze the alarm for five minutes"),
+        "Okay, I'll ring the alarm again in 5 minutes."
+    );
+    // The alarm is snoozed, so nothing rings: the same word now snoozes the event, which was left alone.
+    assert_eq!(
+        say(&mut a, "snooze"),
+        "Okay, I'll bring it up again in 10 minutes."
+    );
+    clock.0.fetch_add(299, Ordering::Relaxed);
+    assert!(a.tick().is_empty());
+    clock.0.fetch_add(1, Ordering::Relaxed);
+    let again = a.tick();
+    assert!(
+        again.len() == 1 && again[0].kind == Kind::Alarm && !again[0].missed,
+        "{again:?}"
+    );
+}
+
+// REQ-TMR-004: a timer that rang is snoozed by voice with its name; "stop" ends the ringing, and so does the
+// passing of the ringing window, after which "snooze" is not about the timer (with no inbox it is left to the
+// model).
+#[test]
+fn a_timer_is_snoozable_while_it_rings_and_not_after_stop_or_the_window() {
+    let (mut a, clock, _) = setup(false);
+    say(&mut a, "set a pasta timer for ten minutes");
+    clock.0.fetch_add(600, Ordering::Relaxed);
+    assert_eq!(a.tick().len(), 1);
+    assert_eq!(
+        say(&mut a, "snooze the timer"),
+        "Okay, I'll ring the timer again in 10 minutes."
+    );
+    clock.0.fetch_add(600, Ordering::Relaxed);
+    let fired = a.tick();
+    assert_eq!(describe_fired(&fired[0]), "Your pasta timer is done.");
+    assert_eq!(
+        a.handle("stop").unwrap().effects,
+        vec![Effect::StopPlayback]
+    );
+    assert!(a.handle("snooze").is_none(), "stopped: nothing rings");
+    say(&mut a, "set a timer for one minute");
+    clock.0.fetch_add(60, Ordering::Relaxed);
+    assert_eq!(a.tick().len(), 1);
+    clock.0.fetch_add(RINGING_SECS + 1, Ordering::Relaxed);
+    assert!(a.handle("snooze").is_none(), "past the window");
+}
+
 #[test]
 fn formatting_helpers() {
     assert_eq!(format_duration(L, 45), "45 seconds");

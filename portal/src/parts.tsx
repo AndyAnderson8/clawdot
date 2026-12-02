@@ -51,7 +51,8 @@ export async function copyText(text: string): Promise<boolean> {
   return ok;
 }
 
-export function CopyButton(props: { text: string | (() => string); label?: string }): JSX.Element {
+/** A button that copies `text`. `name` tells someone who cannot see the page what it copies, when `label` alone does not. */
+export function CopyButton(props: { text: string | (() => string); label?: string; name?: string }): JSX.Element {
   const [done, setDone] = useState(false);
   const click = async (ev: Event) => {
     const button = ev.currentTarget as HTMLElement;
@@ -66,7 +67,7 @@ export function CopyButton(props: { text: string | (() => string); label?: strin
   };
   return (
     <>
-      <button class="plain" type="button" onClick={click}>
+      <button class="plain" type="button" aria-label={props.name} onClick={click}>
         {done ? "Copied" : (props.label ?? "Copy")}
       </button>
       <span class="sr" role="status">

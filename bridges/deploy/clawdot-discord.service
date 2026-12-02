@@ -17,7 +17,9 @@ Environment=PYTHONPATH=/opt/clawdot-bridges PYTHONUNBUFFERED=1
 ExecStart=/opt/clawdot-bridges/venv/bin/python -m clawdot_bridges.discord_bridge --config /etc/clawdot/discord.toml
 Restart=on-failure
 RestartSec=15
-RestartPreventExitStatus=1 2
+# A refused token exits 3 and bad settings 2: do not hammer the speaker while they are wrong. A crash or a
+# network failure at start-up exits 1 and is restarted.
+RestartPreventExitStatus=2 3
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

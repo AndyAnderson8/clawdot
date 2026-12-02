@@ -47,7 +47,7 @@ Attach the program files, `SHA256SUMS` and `SHA256SUMS.sig` to the release. Publ
 
 ## Restarting
 
-ClawDot exits after installing so that whatever started it starts the new version. It does that only if it knows it is supervised: the environment variable `CLAWDOT_SUPERVISED` is set, or a service manager started it. Otherwise it keeps running the old version and says a restart is needed. A systemd service with `Restart=always` is supervised. On the Echo Dot the supervisor script is `/data/clawdot/run.sh`.
+ClawDot exits after installing so that whatever started it starts the new version. It does that only if it knows it is supervised: the environment variable `CLAWDOT_SUPERVISED` is set, or a service manager started it. Otherwise it keeps running the old version and says a restart is needed. It exits with code 75 ("try again"), not 0, so a systemd service with `Restart=always` or `Restart=on-failure` starts the new version; a service with `Restart=no` does not come back on its own. On the Echo Dot the supervisor script is `/data/clawdot/run.sh`.
 
 ## Putting the old version back
 

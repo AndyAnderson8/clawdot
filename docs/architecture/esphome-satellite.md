@@ -43,7 +43,9 @@ For each device the core opens a TCP connection, says hello, reads the device's 
 | `VoiceAssistantAnnounceRequest` (media URL, `start_conversation`) | an inbox announcement or alarm; `playback-done` on `VoiceAssistantAnnounceFinished` |
 | `MediaPlayerCommandRequest` | `set-volume`, `stop-playback`, `play-url`, `media-control` |
 
-An inbox event is spoken like this: the pipeline synthesises it, the client stores it as a WAV file, sends `VoiceAssistantAnnounceRequest` with its URL and `start_conversation` (when the follow-up window is on and the device supports it), and waits for `VoiceAssistantAnnounceFinished`. The device then starts a run, and the user's answer continues the open follow-up window (the instruction goes to the agent bridge as for any satellite). A device that cannot announce is given a media-player command instead.
+An inbox event is spoken like this: the pipeline synthesises it, the client stores it as a WAV file, sends `VoiceAssistantAnnounceRequest` with its URL and `start_conversation` (when the follow-up window is on and the device supports it), and waits for `VoiceAssistantAnnounceFinished`. The device then starts a run, and the user's answer continues the open follow-up window (the instruction goes to the agent bridge as for any satellite). A device that cannot announce is given a media-player command instead. A device that can do neither, or any device when no file server is configured, is never offered an announcement (the client says so in the log when it connects): announcements are declined there rather than reported as spoken, so an alarm's line keeps waiting for a speaker that can say it.
+
+The device's run has one speech phase: the first audio after the question is taken as the answer and ends the run. So the session for a device plays no plan or progress phrases ([REQ-AST-020](../specs/0001-product-requirements.md)); the turn's only speech is its answer.
 
 ## Streamed replies
 
@@ -67,6 +69,7 @@ The pipeline speaks a reply [sentence by sentence](speech-latency.md): `audio-st
 ## Limits and safety
 
 - Frames from a device are capped at 64 KiB; a malformed frame, bad length, or invalid message closes the connection and the client dials again after 1 s, doubling to 30 s. Nothing in the decoder can panic (checked with fixed-seed random inputs).
+- A write to the device that has not finished in 30 s (the dead-connection time) ends the connection too. A device that loses power or its network in the middle of a reply stops reading, and the write would otherwise wait for TCP to give up, many minutes, with the dead-connection check unable to run.
 - One connection holds one frame plus the reply audio in memory (at most 4 MiB; a streamed reply is held in the same bounded buffer). The file server keeps four files for two minutes and serves only `GET`/`HEAD /esphome/<128-bit token>.wav`.
 - The plaintext API is for a trusted network. Use Noise where the device supports it.
 - Text from a device is untrusted and is clipped and control-character-stripped before it reaches a log line.

@@ -6,7 +6,7 @@
 
 use crate::lang::Language;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 /// Who said it.
@@ -74,32 +74,26 @@ pub(crate) fn fresh_call_id(
     }
 }
 
-/// Give every call without an id one of its own (`call` and five digits), different from the ids the reply
-/// already has. Ids the provider sent are kept as they are.
+/// Give every call without an id, and every call that repeats an earlier call's id, one of its own (`call` and
+/// five digits, the nine-alphanumeric shape every provider accepts), different from every id the reply has. A
+/// provider that repeats an id would otherwise have two results answer one call. The first use of an id the
+/// provider sent is kept as it is. The callers cap the calls at [`MAX_STREAMED_CALLS`], and each lookup is in a
+/// set, so this stays cheap whatever the reply holds.
 fn name_unnamed_calls(calls: &mut [ToolCall]) {
-    let sent: Vec<String> = calls
+    let sent: HashSet<String> = calls
         .iter()
         .filter(|c| !c.id.is_empty())
         .map(|c| c.id.clone())
         .collect();
+    let mut used: HashSet<String> = HashSet::with_capacity(calls.len());
     let mut next = 0;
-    for c in calls.iter_mut().filter(|c| c.id.is_empty()) {
-        c.id = fresh_call_id("call", &mut next, |id| sent.iter().any(|s| s == id));
-    }
-    // A provider that repeats an id would have two results answer one call: the repeat gets a suffix.
-    for i in 1..calls.len() {
-        if calls[..i].iter().any(|p| p.id == calls[i].id) {
-            let base = calls[i].id.clone();
-            let mut n = 2;
-            let fresh = loop {
-                let candidate = format!("{base}_{n}");
-                if !calls.iter().any(|p| p.id == candidate) {
-                    break candidate;
-                }
-                n += 1;
-            };
-            calls[i].id = fresh;
+    for c in calls.iter_mut() {
+        if c.id.is_empty() || used.contains(&c.id) {
+            c.id = fresh_call_id("call", &mut next, |id| {
+                sent.contains(id) || used.contains(id)
+            });
         }
+        used.insert(c.id.clone());
     }
 }
 
@@ -391,9 +385,13 @@ pub fn parse_completion(body: &str) -> Result<Completion, LlmError> {
         .pointer("/choices/0")
         .ok_or_else(|| LlmError::Malformed("no choices".into()))?;
     let msg = choice.get("message").unwrap_or(&Value::Null);
-    let mut tool_calls: Vec<ToolCall> = msg
-        .get("tool_calls")
-        .and_then(Value::as_array)
+    let calls = msg.get("tool_calls").and_then(Value::as_array);
+    // The same cap as a streamed reply. A body of 1 MiB holds tens of thousands of tiny calls; no turn runs that
+    // many, and checking their ids would hold the runtime the whole core shares.
+    if calls.is_some_and(|c| c.len() > MAX_STREAMED_CALLS) {
+        return Err(LlmError::Malformed("too many tool calls".into()));
+    }
+    let mut tool_calls: Vec<ToolCall> = calls
         .map(|calls| {
             calls
                 .iter()
@@ -454,7 +452,7 @@ struct PartialCall {
 /// The most reply text plus tool-call arguments one streamed response may accumulate. A non-streamed body is
 /// capped at the same size in the transport; a stream has no length of its own, only the call deadline.
 const MAX_STREAMED: usize = 1024 * 1024;
-/// The most distinct tool calls one streamed response may open.
+/// The most distinct tool calls one streamed response may open, and the most a non-streamed one may hold.
 const MAX_STREAMED_CALLS: usize = 32;
 
 /// Accumulates a streamed (SSE) response line by line.
@@ -1095,6 +1093,41 @@ mod tests {
             {"id":"x_2","function":{"name":"c","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#;
         let c = parse_completion(body).unwrap();
         let ids: Vec<&str> = c.tool_calls.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["x", "x_3", "x_2"]);
+        assert_eq!(
+            (ids[0], ids[2]),
+            ("x", "x_2"),
+            "the provider's ids are kept"
+        );
+        // The repeat gets a fresh id of the nine-alphanumeric shape, not a suffix that would break it.
+        assert!(well_formed(ids[1]), "{ids:?}");
+        assert!(ids[1] != "x" && ids[1] != "x_2", "{ids:?}");
+    }
+
+    // A hostile or spoofed model endpoint cannot hold the runtime with a reply of thousands of tiny calls that
+    // repeat one id: more calls than a streamed reply may open is an error, and the work on the ids is linear.
+    #[test]
+    fn a_reply_with_too_many_tool_calls_is_refused() {
+        let call = r#"{"id":"a","function":{"name":"x"}}"#;
+        let body = |n: usize| {
+            format!(
+                r#"{{"choices":[{{"message":{{"tool_calls":[{}]}}}}]}}"#,
+                vec![call; n].join(",")
+            )
+        };
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            parse_completion(&body(29_000)),
+            Err(LlmError::Malformed(e)) if e == "too many tool calls"
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // At the cap, every repeat of the one id gets an id of its own.
+        let c = parse_completion(&body(MAX_STREAMED_CALLS)).unwrap();
+        let ids: HashSet<&str> = c.tool_calls.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids.len(), MAX_STREAMED_CALLS);
+        assert!(ids.contains("a"));
+        assert!(
+            c.tool_calls[1..].iter().all(|t| well_formed(&t.id)),
+            "{ids:?}"
+        );
     }
 }

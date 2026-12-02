@@ -34,8 +34,8 @@ flags override the file. Unknown keys and impossible values stop startup with a 
 | `llm.fallback_model`, `llm.summary_model` | Retired. Still accepted so an older file loads, and ignored: every request uses `llm.model` | none |
 | `llm.key_env` | Name of the environment variable holding the key | `OPENROUTER_API_KEY` |
 | `limits.daily_spend_usd` | Stop calling the model after this much spend. Counted from the cost the provider reports, else from its token counts times the portal settings `llm_usd_per_mtok_in` and `llm_usd_per_mtok_out`, else estimated from sizes at built-in prices of $10 and $40 per million tokens, so enter your prices (REQ-AST-011) | none |
-| `limits.max_actions_per_day` | Calls that are not read-only allowed per local day; 0 stops all actions (REQ-SEC-015) | 100 |
-| `limits.max_costly_per_day` | Costly and destructive calls allowed per local day (REQ-SEC-015) | 20 |
+| `limits.max_actions_per_day` | Calls that are not read-only allowed per local day; 0 stops all actions (REQ-SEC-015) | off unless set (100,000, which no day reaches) |
+| `limits.max_costly_per_day` | Costly and destructive calls allowed per local day (REQ-SEC-015) | off unless set (100,000, which no day reaches) |
 | `limits.max_requests_per_day` | Retired: there is no cap on the number of requests. Still accepted so an older file loads; it is ignored. Use `daily_spend_usd` | ignored |
 | `limits.dry_run` | Describe actions instead of running them; also `--dry-run` (REQ-SEC-016) | off |
 | `agent.max_rounds` | Model rounds in one turn; at most 20 (REQ-AST-019) | 8 |

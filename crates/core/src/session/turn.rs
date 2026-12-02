@@ -21,10 +21,8 @@ pub const MAX_DEADLINE_CEILING_SECS: u64 = 300;
 /// Turn settings.
 #[derive(Debug, Clone)]
 pub struct TurnConfig {
-    /// Primary model.
+    /// The model: every round of the turn and every summary of a long tool result asks this one.
     pub model: String,
-    /// Model to try if the primary fails (REQ-AST-009).
-    pub fallback_model: Option<String>,
     /// Cap on generated tokens.
     pub max_tokens: u32,
     /// Most model rounds per turn (REQ-AST-006, REQ-AST-019). At most [`MAX_ROUNDS_CEILING`].
@@ -41,8 +39,6 @@ pub struct TurnConfig {
     pub progress_speech: bool,
     /// Summarise tool results longer than this many characters; 0 turns it off (REQ-AST-024).
     pub summarize_over: usize,
-    /// Model for those summaries; the primary model when unset.
-    pub summary_model: Option<String>,
     /// Whether destructive tools are offered at all (REQ-SEC-010). Off unless the administrator enables it.
     pub allow_destructive: bool,
     /// The language the user's words are read in: yes, no, note commands (REQ-SEC-011, REQ-SEC-017).
@@ -53,7 +49,6 @@ impl Default for TurnConfig {
     fn default() -> Self {
         Self {
             model: String::new(),
-            fallback_model: None,
             max_tokens: 300,
             max_tool_loops: 8,
             max_tool_calls: 12,
@@ -62,7 +57,6 @@ impl Default for TurnConfig {
             plan_speech: true,
             progress_speech: true,
             summarize_over: crate::audit::LONG_RESULT_CHARS,
-            summary_model: None,
             allow_destructive: false,
             lang: crate::lang::DEFAULT,
         }

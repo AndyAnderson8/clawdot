@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Draft |
-| **Version** | 0.3 |
+| **Version** | 0.4 |
 | **Author(s)** | Maintainer direction, drafted by an agent |
 | **Created** | 2026-11-09 |
 | **Related** | [R-11](../research/11-wake-word-spike.md) sections 3.2, 8, 9, [0006](0006-device-layer-contract.md) (REQ-DEV-017, REQ-DEV-021, section 7), [0001](0001-product-requirements.md) (REQ-VOI-001, REQ-VOI-009), [0002](0002-resource-budget.md) |
@@ -52,6 +52,9 @@ The wake-word engine behind the `WakeEngine` seam of spec 0006 is a small purpos
 | Tensors, operators, buffers | 1,024 each |
 | Tensor rank | 4 |
 | Elements in one tensor | 1,048,576 |
+| Product of the non-zero dimensions of one tensor | 1,048,576 |
+| Data copied while reading the file (shapes, operator lists, quantisation tables, names) | 1 MiB in all |
+| Variable name | 256 bytes |
 | Activation arena plus variables | 1 MiB |
 | Subgraphs | 4 |
 | Multiply-accumulates per inference | 16,777,216 |
@@ -65,3 +68,4 @@ The wake-word engine behind the `WakeEngine` seam of spec 0006 is a small purpos
 | 0.1 | 2026-11-09 | First draft: REQ-WAK-001..012 from R-11 sections 3.2, 8 and 9. |
 | 0.2 | 2026-11-09 | REQ-WAK-011 restated with the measured agreement (bit-exact interpreter under the library rounding, window mean within 0.04 end to end, not the 0.02 guessed in R-11); compute limit added to section 5. |
 | 0.3 | 2026-11-13 | REQ-WAK-004: the frontend tables are built with floating point at start-up and only the per-frame work is integer. REQ-WAK-007: a word loaded with a cutoff outside 0.5 to 0.999 is refused. |
+| 0.4 | 2026-12-02 | Section 5: three limits added for REQ-WAK-002 after an audit found a model could make the reader copy one shared string or table thousands of times, and a zero dimension could hide huge ones: the non-zero dimensions of a tensor, the total data copied while reading, and a variable name's length. |

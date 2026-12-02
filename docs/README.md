@@ -64,7 +64,7 @@ If documents disagree, the order is: accepted spec, then ADR, then architecture 
 | [open-questions.md](open-questions.md) | Questions for the maintainer, with the default chosen meanwhile |
 | [design/agentic-scope.md](design/agentic-scope.md) | The design behind the agent loop (proposal, partly built) |
 | [research/](research/README.md) | Dated findings from outside sources |
-| [reports/](reports/) | Dated reviews: what was built, measured and proven ([latest review](reports/2026-11-11-architecture-review.md), [proving pass](reports/2026-11-11-proving-pass.md)) |
+| [reports/](reports/) | Dated reviews: what was built, measured and proven ([latest review](reports/2026-11-11-architecture-review.md), [proving pass](reports/2026-11-11-proving-pass.md), [full audit](reports/2026-12-02-full-audit.md)) |
 
 ## Security and privacy
 

@@ -3,7 +3,7 @@
 use crate::fake::run_session;
 use crate::{BoardUnderTest, Fixture, Outcome, Profile};
 use clawdot_device::board::EMBEDDED;
-use clawdot_device::board_file::{BoardFile, DuckKind, MuteKind, UpdateMode};
+use clawdot_device::board_file::{BoardFile, MuteKind, UpdateMode};
 use clawdot_device::button::{ButtonEvent, KeyButtons, QUEUE_LIMIT, ScriptedButtons};
 use clawdot_device::caps::Capability;
 use clawdot_device::daemon::{DaemonConfig, DaemonDevice, run_forever};
@@ -632,10 +632,14 @@ fn req_dev_013_absent_capabilities_have_equivalents(b: &dyn BoardUnderTest) -> O
         if !d.declared().report().contains("instead:") {
             return Err("the report gives no equivalent".into());
         }
-        // Every Required capability is still delivered.
+        // Every Required capability is still delivered: present, or (ducking of the daemon's own audio) through
+        // its equivalent, which is checked below.
         for cap in Capability::ALL {
             if cap.class() == clawdot_device::caps::Class::Required
-                && !matches!(cap, Capability::AudioIn | Capability::AudioOut)
+                && !matches!(
+                    cap,
+                    Capability::AudioIn | Capability::AudioOut | Capability::DuckOwn
+                )
                 && !d.declared().has(cap)
             {
                 return Err(format!(
@@ -648,6 +652,18 @@ fn req_dev_013_absent_capabilities_have_equivalents(b: &dyn BoardUnderTest) -> O
         d.indicator(Indicator::Error);
         if !b.on_hardware() && fx.rec.samples().is_empty() {
             return Err("the error state made no sound on a board with no LEDs".into());
+        }
+        // Ducking's equivalent: one sound at a time, so no tone plays under a reply.
+        if !d.declared().has(Capability::DuckOwn) && !b.on_hardware() {
+            let fx = Fixture::new();
+            let mut d = daemon(b, Profile::Stripped, &fx, DaemonConfig::default())?;
+            d.begin_playback();
+            d.indicator(Indicator::Error);
+            if !fx.rec.samples().is_empty() {
+                return Err(
+                    "a tone played over a reply, and ducking is not declared to lower it".into(),
+                );
+            }
         }
         Ok(())
     })
@@ -720,25 +736,14 @@ fn req_dev_015_mute_is_honest(b: &dyn BoardUnderTest) -> Outcome {
     })
 }
 
-fn req_dev_016_ducking(b: &dyn BoardUnderTest) -> Outcome {
-    match file_of(b) {
-        Err(e) => fail(e),
-        Ok(f) => match f.audio.playback.duck {
-            DuckKind::None => Outcome::Skip(
-                "the board declares duck none; the daemon has no other audio source to pause yet"
-                    .into(),
-            ),
-            DuckKind::Mixer => {
-                Outcome::Skip("mixer ducking needs the ALSA backend, which is not built".into())
-            }
-            // The daemon has no other audio source to lower, and nothing in it calls `duck` or reads the board's
-            // level, so a pass here would only show that `GainOut` can scale samples (a unit test of its own).
-            DuckKind::Software => Outcome::Skip(format!(
-                "the board declares software ducking at {}%; the daemon has no other audio source to duck and does not use this value yet",
-                f.audio.playback.duck_level_pct
-            )),
-        },
-    }
+fn req_dev_016_ducking(_b: &dyn BoardUnderTest) -> Outcome {
+    // The daemon plays one sound at a time and controls no other audio, and nothing in it calls `duck`, so a pass
+    // here would only show that `GainOut` can scale samples (a unit test of its own). Both kinds of ducking are
+    // declared absent; case 013 checks the equivalent.
+    Outcome::Skip(
+        "not built: the daemon plays one sound at a time and controls no other audio, so ducking is declared absent (spec 0006 section 5.1)"
+            .into(),
+    )
 }
 
 fn req_dev_017_push_to_talk_and_wake_seam(b: &dyn BoardUnderTest) -> Outcome {
@@ -795,6 +800,14 @@ fn req_dev_019_forbidden_paths(b: &dyn BoardUnderTest) -> Outcome {
         for p in &f.takeover.forbidden {
             if f.path_allowed(p) {
                 return Err(format!("forbidden path {p} is allowed"));
+            }
+            // The same file spelled another way is refused too.
+            for other in [p.replacen('/', "//", 1), p.replacen('/', "/./", 1)] {
+                if f.path_allowed(&other) {
+                    return Err(format!(
+                        "forbidden path {p} is allowed when written {other}"
+                    ));
+                }
             }
         }
         if f.path_allowed("/sys/../etc/shadow") {

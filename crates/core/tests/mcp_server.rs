@@ -266,8 +266,8 @@ async fn ask_user_returns_what_the_person_said_as_labelled_data() {
     assert_eq!(d["status"], "answered");
     assert_eq!(d["answer"], "the kitchen, please");
     assert_eq!(d["untrusted"], true);
-    // Nothing is waiting any more, and nothing went to an agent bridge.
-    assert!(!h.core.ask_pending(1));
+    // Nothing went to an agent bridge. (That the answered question is no longer held is a unit test in
+    // `app::id_tests`, since the check is not part of the public interface.)
     assert!(
         h.core
             .bridge_pending("hermes", &h.token, LOCALHOST_PEER, 0)

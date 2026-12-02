@@ -13,6 +13,8 @@
 #                                    built-page check. Only steps whose paths changed run at all.
 #   scripts/check.sh --full          the full gate, spelled out (identical to no flag); includes the stress sweep
 #   scripts/check.sh --release X.Y.Z additionally verify release readiness
+#   scripts/check.sh --release-only X.Y.Z  only the release-readiness checks (CI's release-check job: the other jobs
+#                                    run every other gate on the same push)
 set -u -o pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
@@ -20,22 +22,44 @@ fast=0
 tests=0
 full=0
 release=""
+release_only=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --fast) fast=1 ;;
     --tests) tests=1 ;;
     --full) full=1 ;;
     --release) release="${2:-}"; shift ;;
-    *) echo "usage: $0 [--fast [--tests] | --full] [--release X.Y.Z]" >&2; exit 2 ;;
+    --release-only) release="${2:-}"; release_only=1; shift ;;
+    *) echo "usage: $0 [--fast [--tests] | --full] [--release X.Y.Z] | --release-only X.Y.Z" >&2; exit 2 ;;
   esac
   shift
 done
 if [ "$full" -eq 1 ] && [ "$fast" -eq 1 ]; then echo "--full and --fast are exclusive" >&2; exit 2; fi
 if [ "$tests" -eq 1 ] && [ "$fast" -eq 0 ]; then echo "--tests only modifies --fast" >&2; exit 2; fi
+if [ "$release_only" -eq 1 ] && { [ -z "$release" ] || [ "$fast" -eq 1 ] || [ "$full" -eq 1 ]; }; then
+  echo "--release-only takes a version and no other mode" >&2
+  exit 2
+fi
 
 fail=0
 step() { printf '\n==> %s\n' "$1"; }
 run() { "$@" || { echo "FAILED: $*" >&2; fail=1; }; }
+
+release_readiness() {
+  step "release readiness: $release"
+  grep -q "^## \[$release\]" CHANGELOG.md || { echo "FAILED: CHANGELOG.md has no entry for $release" >&2; fail=1; }
+  [ -z "$(git status --porcelain)" ] || { echo "FAILED: working tree is not clean" >&2; fail=1; }
+  if [ -f Cargo.toml ] && grep -q '^\[workspace.package\]' Cargo.toml; then
+    cv=$(awk '/^\[workspace.package\]/{s=1;next} /^\[/{s=0} s && /^version *=/{gsub(/[" ]/,"",$0); sub(/version=/,"",$0); print; exit}' Cargo.toml)
+    [ "$cv" = "$release" ] || { echo "FAILED: Cargo workspace version '$cv' != $release" >&2; fail=1; }
+  fi
+}
+if [ "$release_only" -eq 1 ]; then
+  release_readiness
+  echo
+  if [ "$fail" -eq 0 ]; then echo "check: release readiness passed"; else echo "check: FAILED" >&2; fi
+  exit "$fail"
+fi
 
 # Fast mode looks only at what this commit touches: the staged files or, when run by hand with nothing
 # staged, whatever differs from dev.
@@ -45,7 +69,7 @@ if [ "$fast" -eq 1 ]; then
   [ -n "$changed" ] || changed=$({ git diff --name-only "${CHECK_BASE:-dev}"...HEAD; git diff --name-only; } 2>/dev/null | sort -u)
 fi
 changed_matches() { printf '%s\n' "$changed" | grep -qE "$1"; }
-shell_re='^(scripts/[^/]+\.sh|\.githooks/[^/]+|\.claude/hooks/[^/]+\.sh)$'
+shell_re='^(scripts/([^/]+|dev/[^/]+)\.sh|\.github/scripts/[^/]+\.sh|\.githooks/[^/]+|\.claude/hooks/[^/]+\.sh)$'
 skipped=()
 
 sh_files=()
@@ -54,7 +78,7 @@ if [ "$fast" -eq 1 ]; then
     [ -f "$f" ] && sh_files+=("$f")
   done < <(printf '%s\n' "$changed" | grep -E "$shell_re" || true)
 else
-  for f in scripts/*.sh .githooks/* .claude/hooks/*.sh; do
+  for f in scripts/*.sh scripts/dev/*.sh .github/scripts/*.sh .githooks/* .claude/hooks/*.sh; do
     [ -f "$f" ] && sh_files+=("$f")
   done
 fi
@@ -280,15 +304,7 @@ else
   echo "note: no Cargo.toml yet; Rust gates activate automatically once the workspace exists"
 fi
 
-if [ -n "$release" ]; then
-  step "release readiness: $release"
-  grep -q "^## \[$release\]" CHANGELOG.md || { echo "FAILED: CHANGELOG.md has no entry for $release" >&2; fail=1; }
-  [ -z "$(git status --porcelain)" ] || { echo "FAILED: working tree is not clean" >&2; fail=1; }
-  if [ -f Cargo.toml ] && grep -q '^\[workspace.package\]' Cargo.toml; then
-    cv=$(awk '/^\[workspace.package\]/{s=1;next} /^\[/{s=0} s && /^version *=/{gsub(/[" ]/,"",$0); sub(/version=/,"",$0); print; exit}' Cargo.toml)
-    [ "$cv" = "$release" ] || { echo "FAILED: Cargo workspace version '$cv' != $release" >&2; fail=1; }
-  fi
-fi
+if [ -n "$release" ]; then release_readiness; fi
 
 echo
 if [ "$fast" -eq 1 ]; then

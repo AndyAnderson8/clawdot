@@ -14,30 +14,11 @@
       "description": "The minimum-contract facts (spec 0006 section 6). A file that claims less than the minimum is invalid.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["arch", "ram_mb", "microphones", "speakers"],
+      "required": ["ram_mb", "microphones", "speakers"],
       "properties": {
-        "arch": { "enum": ["armv7", "aarch64", "x86_64", "riscv64"] },
         "ram_mb": { "type": "integer", "minimum": 256, "maximum": 1048576, "description": "Total RAM. Below 256 the board is unsupported (REQ-DEV-012)." },
         "microphones": { "type": "integer", "minimum": 1, "maximum": 16 },
         "speakers": { "type": "integer", "minimum": 1, "maximum": 8 }
-      }
-    },
-    "detect": {
-      "description": "Optional fingerprints for board = auto. Every listed file must match.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["files"],
-      "properties": {
-        "files": {
-          "type": "array", "minItems": 1, "maxItems": 8,
-          "items": {
-            "type": "object", "additionalProperties": false, "required": ["path", "equals"],
-            "properties": {
-              "path": { "$ref": "#/$defs/path" },
-              "equals": { "type": "string", "maxLength": 128 }
-            }
-          }
-        }
       }
     },
     "audio": {
@@ -46,18 +27,7 @@
       "required": ["capture", "playback"],
       "properties": {
         "capture": { "$ref": "#/$defs/capture" },
-        "playback": { "$ref": "#/$defs/playback" },
-        "mixer_routes": {
-          "description": "Controls set once at start, in order, before audio opens. Fixed text only.",
-          "type": "array", "maxItems": 64,
-          "items": {
-            "type": "object", "additionalProperties": false, "required": ["control", "value"],
-            "properties": {
-              "control": { "$ref": "#/$defs/token" },
-              "value": { "$ref": "#/$defs/token" }
-            }
-          }
-        }
+        "playback": { "$ref": "#/$defs/playback" }
       }
     },
     "buttons": {
@@ -73,7 +43,7 @@
                 "type": "object", "additionalProperties": false, "required": ["kind", "node", "code"],
                 "properties": {
                   "kind": { "const": "evdev" },
-                  "node": { "$ref": "#/$defs/path" },
+                  "node": { "$ref": "#/$defs/path", "description": "May not be a path in takeover.forbidden (checked by the loader)." },
                   "code": { "type": "integer", "minimum": 1, "maximum": 767 }
                 }
               },
@@ -106,8 +76,7 @@
       "description": "Absent means no LEDs: every state uses its documented equivalent (spec 0006 section 5).",
       "type": "object", "additionalProperties": false, "required": ["driver"],
       "properties": {
-        "driver": { "enum": ["console", "ledctrl", "frame", "sysfs"], "description": "How states are shown. console prints state changes (desktop and test boards); the others are device drivers." },
-        "count": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "driver": { "enum": ["console", "ledctrl", "frame", "sysfs"], "description": "How states are shown. console prints state changes (desktop and test boards); the others are device drivers, not built yet, and their settings are added with them." },
         "brightness_pct": { "type": "integer", "minimum": 0, "maximum": 100, "default": 100 },
         "quiet_brightness_pct": { "type": "integer", "minimum": 0, "maximum": 100, "default": 10, "description": "Brightness during quiet hours (REQ-DEV-006)." },
         "states": {
@@ -115,14 +84,6 @@
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/led_state" },
           "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9_.-]*(\\{nn\\})?[A-Za-z0-9_.-]*$", "maxLength": 64 }
-        },
-        "frame": {
-          "description": "Direct frame writes (route B). Unverified on the Dot until bring-up.",
-          "type": "object", "additionalProperties": false, "required": ["path", "encoding"],
-          "properties": {
-            "path": { "$ref": "#/$defs/path" },
-            "encoding": { "enum": ["rgb444_text", "rgb888_text", "rgb888_binary"] }
-          }
         }
       }
     },
@@ -130,15 +91,14 @@
       "description": "Absent is the same as kind none: the daemon still offers software mute through the protocol (REQ-DEV-015).",
       "type": "object", "additionalProperties": false, "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["none", "software", "hardware"], "description": "hardware only when the microphone path is proved cut. Never claimed otherwise." },
-        "state_file": { "$ref": "#/$defs/path" }
+        "kind": { "enum": ["none", "software", "hardware"], "description": "hardware only when the microphone path is proved cut. Never claimed otherwise." }
       }
     },
     "wifi": {
       "type": "object", "additionalProperties": false, "required": ["interface"],
       "properties": {
         "interface": { "$ref": "#/$defs/token" },
-        "control_dir": { "$ref": "#/$defs/path" }
+        "control_dir": { "$ref": "#/$defs/path", "description": "May not be a path in takeover.forbidden (checked by the loader)." }
       }
     },
     "clock": {
@@ -168,8 +128,7 @@
     "takeover": {
       "type": "object", "additionalProperties": false,
       "properties": {
-        "stop": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/token" }, "description": "Service names to stop while the daemon owns the audio. Restored on a clean exit." },
-        "forbidden": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/path" }, "description": "Paths the daemon must never read or write (REQ-DEV-019)." }
+        "forbidden": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/path" }, "description": "Paths the daemon must never read or write (REQ-DEV-019). Compared as text, which is safe because every path has one spelling. A path named elsewhere in the file (a button's node, the Wi-Fi control directory) may not be one of these (checked by the loader)." }
       }
     }
   },
@@ -177,20 +136,18 @@
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,31}$" },
     "token": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.:+/@=,-]{0,127}$", "description": "Fixed text: letters, digits, space and . _ : + / @ = , -. No quotes and no shell characters." },
     "arg": { "type": "string", "pattern": "^[A-Za-z0-9 _.:+/@=,-]{1,128}$", "description": "One program argument: fixed text as for a token, but it may start with - or /. No quotes and no shell characters." },
-    "path": { "type": "string", "pattern": "^/[A-Za-z0-9_.:@+/=-]{1,255}$", "description": "An absolute path without spaces or shell characters; no .. segment (checked by the loader)." },
+    "path": { "type": "string", "pattern": "^/[A-Za-z0-9_.:@+/=-]{1,255}$", "description": "An absolute path without spaces or shell characters, in its one plain spelling: no empty segment (// or a trailing /), no . and no .. segment (checked by the loader)." },
     "led_state": { "enum": ["idle", "wake", "listening", "thinking", "speaking", "muted", "error", "offline", "timer", "alarm", "inbox", "volume", "updating", "setup"] },
     "pcm_format": { "enum": ["S16_LE", "S24_3LE", "S32_LE"] },
     "capture": {
-      "type": "object", "additionalProperties": false, "required": ["kind", "rate", "format", "channels", "mic_channels"],
+      "type": "object", "additionalProperties": false, "required": ["kind", "rate", "format", "channels"],
       "properties": {
         "kind": { "enum": ["default", "command", "alsa"], "description": "default: find a known program on PATH. command: run the argv below. alsa: open the ALSA device directly (reserved; the first daemon reports it as not available)." },
         "device": { "$ref": "#/$defs/token" },
         "command": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/arg" }, "description": "Program and arguments, no shell, no placeholders. The program writes raw PCM to stdout." },
         "rate": { "enum": [16000, 32000, 44100, 48000] },
         "format": { "$ref": "#/$defs/pcm_format" },
-        "channels": { "type": "integer", "minimum": 1, "maximum": 16 },
-        "mic_channels": { "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": { "type": "integer", "minimum": 0, "maximum": 15 }, "description": "Zero-based capture channels that are microphones. More than one is mixed down." },
-        "reference_channels": { "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "integer", "minimum": 0, "maximum": 15 }, "description": "Zero-based capture channels that carry the playback reference (for AEC). May be empty." }
+        "channels": { "type": "integer", "minimum": 1, "maximum": 16, "description": "The default and command kinds deliver one channel. A channel map for a multi-channel device is added with the backend that applies it." }
       }
     },
     "playback": {
@@ -201,15 +158,7 @@
         "command": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/arg" } },
         "rate": { "enum": [16000, 32000, 44100, 48000] },
         "format": { "$ref": "#/$defs/pcm_format" },
-        "channels": { "type": "integer", "minimum": 1, "maximum": 8 },
-        "volume_control": { "$ref": "#/$defs/token" },
-        "duck": {
-          "type": "object", "additionalProperties": false, "required": ["kind"],
-          "properties": {
-            "kind": { "enum": ["none", "software", "mixer"], "description": "software scales the daemon's own audio only. mixer lowers the whole output through volume_control." },
-            "level_pct": { "type": "integer", "minimum": 0, "maximum": 100, "default": 30 }
-          }
-        }
+        "channels": { "type": "integer", "minimum": 1, "maximum": 8 }
       }
     }
   }

@@ -274,7 +274,8 @@ impl Conversation {
         dropped
     }
 
-    /// Whether untrusted text is in the context the model sees.
+    /// Whether untrusted text is in the context the model sees. For tests.
+    #[cfg(test)]
     #[must_use]
     pub fn is_tainted(&self) -> bool {
         self.tainted
@@ -286,7 +287,8 @@ impl Conversation {
         self.pending.as_ref()
     }
 
-    /// Whether the assistant asked a question and is waiting for the answer (REQ-AST-021).
+    /// Whether the assistant asked a question and is waiting for the answer (REQ-AST-021). For tests.
+    #[cfg(test)]
     #[must_use]
     pub fn is_asking(&self) -> bool {
         self.clarify.is_some()

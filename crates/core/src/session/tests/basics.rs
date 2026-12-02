@@ -81,31 +81,14 @@ async fn bad_tool_calls_become_errors_the_model_can_see() {
     assert_eq!(h.ran.len(), 1, "only the well-formed call reached the tool");
 }
 
+// REQ-AST-009 (removed in 0.68): there is no backup model. A failed request ends the turn with the error, and
+// no second request is made to any model.
 #[tokio::test(flavor = "current_thread")]
-async fn the_fallback_model_is_used_when_the_primary_fails() {
+async fn when_the_model_fails_the_turn_says_so_and_asks_no_other_model() {
     let b = Script::new(vec![
-        Err(LlmError::Provider("overloaded".into())),
-        text("From the backup."),
+        Err(LlmError::Transport("down".into())),
+        text("never asked"),
     ]);
-    let (mut h, mut c, mut u) = (
-        Host::default(),
-        conv(),
-        UsageTracker::new(UsageLimits::default()),
-    );
-    let config = TurnConfig {
-        fallback_model: Some("backup".into()),
-        ..cfg()
-    };
-    let r = user_turn(&b, inputs_cfg(&mut h, &mut c, &config, &mut u, 1000), "hi").await;
-    assert_eq!(r.speech, "From the backup.");
-    let models: Vec<_> = b.requests().iter().map(|r| r.model.clone()).collect();
-    assert_eq!(models, vec!["primary", "backup"]);
-    assert_eq!(u.requests_today(), 2);
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn when_every_model_fails_the_turn_says_so() {
-    let b = Script::new(vec![Err(LlmError::Transport("down".into()))]);
     let (mut h, mut c, mut u) = (
         Host::default(),
         conv(),
@@ -114,6 +97,10 @@ async fn when_every_model_fails_the_turn_says_so() {
     let r = turn(&b, &mut h, &mut c, &mut u, "hi").await;
     assert_eq!(r.speech, "Sorry, I couldn't reach the language model.");
     assert!(matches!(r.end, TurnEnd::Failed(LlmError::Transport(_))));
+    let models: Vec<_> = b.requests().iter().map(|r| r.model.clone()).collect();
+    assert_eq!(models, vec!["primary"]);
+    assert_eq!(r.model_requests, 1);
+    assert_eq!(u.requests_today(), 1);
 }
 
 #[tokio::test(flavor = "current_thread")]

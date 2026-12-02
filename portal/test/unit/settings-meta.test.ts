@@ -38,7 +38,7 @@ test("every setting key a page lists is described by the device", () => {
       seen++;
       const m = META[key];
       assert.ok(m, `${file} lists "${key}", which the device does not describe`);
-      assert.ok(m.kind && typeof m.live === "boolean" && m.group, `${key} lacks kind, live or group`);
+      assert.ok(m.kind && typeof m.live === "boolean", `${key} lacks kind or live`);
     }
   }
   assert.ok(seen > 25, `only ${seen} keys were read from the pages`);

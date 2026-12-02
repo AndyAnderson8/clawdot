@@ -145,7 +145,7 @@ export function About(): JSX.Element {
         </p>
         <div class="srow">
           <div class="slabel">
-            <label for="exportdl">Back up</label>
+            <span class="ltitle">Back up</span>
             <p class="mut">Downloads your settings as a small file.</p>
           </div>
           <div class="sctl">
