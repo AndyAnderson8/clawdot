@@ -214,13 +214,19 @@ impl ToolDef {
     }
 }
 
+/// The names of the `{name}` placeholders in a URL, each once, in the order they first appear. A URL may use the
+/// same placeholder twice (`/rooms/{room}/lights?room={room}`): `build` fills every place from one argument, and
+/// a second entry for the same name would find the argument already taken and call it missing.
 fn placeholders(url: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     let mut rest = url;
     while let Some(i) = rest.find('{') {
         let after = &rest[i + 1..];
         let Some(j) = after.find('}') else { break };
-        out.push(after[..j].to_owned());
+        let name = &after[..j];
+        if !out.iter().any(|p| p == name) {
+            out.push(name.to_owned());
+        }
         rest = &after[j + 1..];
     }
     out
@@ -768,6 +774,30 @@ mod tests {
         let (url, body) = build(&p, &args).unwrap();
         assert_eq!(url, "http://h/x");
         assert_eq!(body.unwrap(), json!({"room":"den","level":4}));
+    }
+
+    // REQ-AST-014: a placeholder used twice in the URL is filled in both places from the one argument.
+    #[test]
+    fn a_placeholder_used_twice_is_filled_in_both_places() {
+        let d = def(
+            r#"{"name":"a","description":"d","url":"https://h/rooms/{room}/lights?room={room}","method":"GET",
+            "params":{"room":{"type":"string","required":true},"level":{"type":"integer"}}}"#,
+        );
+        d.validate().unwrap();
+        assert_eq!(placeholders(&d.url), vec!["room".to_owned()]);
+        let args = check_args(&d, &json!({"room":"den room"})).unwrap();
+        assert_eq!(
+            build(&d, &args).unwrap().0,
+            "https://h/rooms/den%20room/lights?room=den%20room"
+        );
+        let args = check_args(&d, &json!({"room":"den","level":4})).unwrap();
+        assert_eq!(
+            build(&d, &args).unwrap().0,
+            "https://h/rooms/den/lights?room=den&level=4"
+        );
+        // The dot-segment refusal still holds for a repeated placeholder.
+        let args = check_args(&d, &json!({"room":".."})).unwrap();
+        assert!(build(&d, &args).is_err());
     }
 
     // REQ-AST-014
