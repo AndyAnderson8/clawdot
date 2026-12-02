@@ -42,6 +42,9 @@ const SUMS_NAME: &str = "SHA256SUMS";
 const SIG_NAME: &str = "SHA256SUMS.sig";
 /// Marks an update that has not yet proved itself by running for a while.
 const PENDING_FILE: &str = "update-pending";
+/// The exit code after an install, so a supervisor that restarts only on failure starts the new version
+/// (`EX_TEMPFAIL` from sysexits: "try again"). REQ-UPD-007.
+pub const EXIT_RESTART: i32 = 75;
 /// How long a new version must run before the old one is no longer needed.
 const PROVE_SECS: u64 = 120;
 
@@ -384,7 +387,7 @@ impl std::fmt::Debug for Updater {
 /// Make the updater of this run, start its daily check, and settle any update that was waiting to prove itself.
 /// The caller keeps the returned handle (the core holds it); the check task holds its own clone.
 ///
-/// `stop` is called (with exit code 0) when an installed update needs the program to restart; see [`StopFn`].
+/// `stop` is called (with [`EXIT_RESTART`]) when an installed update needs the program to restart; see [`StopFn`].
 ///
 /// # Errors
 /// The updater could not be made (a TLS configuration failure).
@@ -783,7 +786,9 @@ impl Updater {
         Ok(())
     }
 
-    /// Stop the program so the supervisor starts the new one.
+    /// Stop the program so the supervisor starts the new one. The exit code is [`EXIT_RESTART`], not 0: a
+    /// systemd unit with `Restart=on-failure` (or a script that restarts only on failure) restarts only a program
+    /// that did not exit cleanly, and a clean exit would leave the device off with the portal waiting for it.
     async fn restart(&self) {
         self.set_phase(Phase::Restarting);
         tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -792,12 +797,12 @@ impl Updater {
             // the runtime thread (it may wait for the disk); if it takes too long the program exits anyway,
             // because the supervisor must get its restart.
             Some(stop) => {
-                let asked = tokio::task::spawn_blocking(move || stop(0));
+                let asked = tokio::task::spawn_blocking(move || stop(EXIT_RESTART));
                 if tokio::time::timeout(STOP_WAIT, asked).await.is_err() {
-                    std::process::exit(0);
+                    std::process::exit(EXIT_RESTART);
                 }
             }
-            None => std::process::exit(0),
+            None => std::process::exit(EXIT_RESTART),
         }
     }
 
@@ -986,12 +991,6 @@ fn release_json(r: &Release) -> Value {
         "published": r.published,
         "assets": r.assets.iter().map(|a| json!({"name": a.name, "url": a.url, "size": a.size})).collect::<Vec<_>>(),
     })
-}
-
-/// Whether `path` is an update that has been installed but not yet proven (used by the supervisor script).
-#[must_use]
-pub fn pending_marker(data_dir: &Path) -> bool {
-    data_dir.join(PENDING_FILE).exists()
 }
 
 #[cfg(test)]

@@ -304,7 +304,7 @@ async fn a_signed_update_is_installed_and_the_old_program_is_kept() {
         std::fs::read_to_string(r.dir.0.join(PENDING_FILE)).unwrap(),
         "99.0.0"
     );
-    assert!(pending_marker(&r.dir.0));
+    assert!(r.dir.0.join("update-pending").exists());
     let st = r.updater.status();
     assert_eq!(st["phase"], "installed");
     assert_eq!(st["installed"], "99.0.0");
@@ -454,10 +454,10 @@ fn a_new_version_that_never_proved_itself_leaves_its_marker_for_the_supervisor()
         supervised: false,
     };
     let u = Updater::new(cfg, true, Some(d.0.clone()), d.0.join("x"), false, false).unwrap();
-    assert!(!pending_marker(&d.0));
+    assert!(!d.0.join("update-pending").exists());
     std::fs::write(d.0.join(PENDING_FILE), "99.9.9").unwrap();
     u.settle_pending(); // this is not version 99.9.9, so the marker is stale and removed
-    assert!(!pending_marker(&d.0));
+    assert!(!d.0.join("update-pending").exists());
 }
 
 #[test]
