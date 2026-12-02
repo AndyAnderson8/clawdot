@@ -42,7 +42,7 @@ The fallback and summary model plumbing (S7); ten board-file fields nothing read
 ## Still open
 
 - **S18, rest:** `wake_name` returns the model's phrase rather than a stable word id (a wire decision), and conformance does not check `Cargo.lock`.
-- **Python lint:** ruff is not installed on the build machine and CI does not run the Python checks, so ruff has likely never run on `bridges/`.
+- **Python lint:** done after the pass. CI had no Python job, so ruff had never run on `bridges/`. The `python` job now runs the bridge and recipe tests and ruff (pinned by hash) on every push; the first run found six naming and style findings, fixed on the same branch.
 - **Workflows:** the new release workflow runs for the first time on the next tag.
 - **Dependabot** covers GitHub Actions only, not npm or cargo.
 - Everything else in the [open issues list](2026-11-13-open-issues.md) not marked done there.

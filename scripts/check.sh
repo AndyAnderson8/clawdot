@@ -153,8 +153,9 @@ else
 fi
 
 # The Python sidecars (bridges/, the recipe helpers in examples/recipes/) use only the standard library for
-# their tests, which run offline. ruff (pinned in bridges/requirements-dev.txt) lints and checks formatting
-# when it is installed; CI installs it. python3 on a Windows PC may be the Store stub, so fall back to WSL.
+# their tests, which run offline. ruff (pinned by hash in bridges/requirements-dev.txt) lints and checks formatting
+# when it is installed; the `python` job in ci.yml installs it and runs these same steps. python3 on a Windows PC
+# may be the Store stub, so fall back to WSL.
 py_re='^(bridges/|examples/recipes/).*\.(py|toml|txt)$'
 # Each part runs only where it exists, so a repository without bridges/ or recipe helpers (a scratch
 # repository in the policy tests, a fork that dropped them) is checked silently and passes.
