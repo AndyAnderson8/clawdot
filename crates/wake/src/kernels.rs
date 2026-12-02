@@ -179,7 +179,9 @@ pub struct ConvGeometry {
     pub depth_mult: usize,
 }
 
-/// Output size and leading padding for one axis.
+/// Output size and leading padding for one axis, or `None` when the sizes do not fit in a `usize`. Kernel,
+/// stride and dilation come from the model file; on the 32-bit device a large kernel times a large dilation
+/// would otherwise wrap (REQ-WAK-002). A zero kernel or stride is `None` too.
 #[must_use]
 pub fn out_size(
     input: usize,
@@ -187,13 +189,23 @@ pub fn out_size(
     stride: usize,
     dilation: usize,
     padding: Padding,
-) -> (usize, usize) {
-    let eff = (kernel - 1) * dilation + 1;
+) -> Option<(usize, usize)> {
+    if stride == 0 {
+        return None;
+    }
+    let eff = kernel
+        .checked_sub(1)?
+        .checked_mul(dilation)?
+        .checked_add(1)?;
     match padding {
         Padding::Same => {
             let out = input.div_ceil(stride);
-            let total = ((out.saturating_sub(1)) * stride + eff).saturating_sub(input);
-            (out, total / 2)
+            let total = out
+                .saturating_sub(1)
+                .checked_mul(stride)?
+                .checked_add(eff)?
+                .saturating_sub(input);
+            Some((out, total / 2))
         }
         Padding::Valid => {
             let out = if input >= eff {
@@ -201,7 +213,7 @@ pub fn out_size(
             } else {
                 0
             };
-            (out, 0)
+            Some((out, 0))
         }
     }
 }
@@ -487,10 +499,15 @@ mod tests {
 
     #[test]
     fn same_and_valid_padding_sizes() {
-        assert_eq!(out_size(5, 5, 3, 1, Padding::Valid), (1, 0));
-        assert_eq!(out_size(1, 1, 1, 1, Padding::Same), (1, 0));
-        assert_eq!(out_size(10, 3, 1, 1, Padding::Same), (10, 1));
-        assert_eq!(out_size(2, 5, 1, 1, Padding::Valid), (0, 0));
+        assert_eq!(out_size(5, 5, 3, 1, Padding::Valid), Some((1, 0)));
+        assert_eq!(out_size(1, 1, 1, 1, Padding::Same), Some((1, 0)));
+        assert_eq!(out_size(10, 3, 1, 1, Padding::Same), Some((10, 1)));
+        assert_eq!(out_size(2, 5, 1, 1, Padding::Valid), Some((0, 0)));
+        // REQ-WAK-002: sizes from a hostile model that would wrap are refused, not wrapped.
+        assert_eq!(out_size(4, usize::MAX / 2, 1, 4, Padding::Valid), None);
+        assert_eq!(out_size(usize::MAX, 2, 1, 2, Padding::Same), None);
+        assert_eq!(out_size(4, 0, 1, 1, Padding::Valid), None);
+        assert_eq!(out_size(4, 1, 0, 1, Padding::Valid), None);
     }
 
     #[test]

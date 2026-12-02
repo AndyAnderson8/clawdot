@@ -21,12 +21,6 @@ impl<'a> Buf<'a> {
         Self { bytes }
     }
 
-    /// The bytes.
-    #[must_use]
-    pub fn bytes(&self) -> &'a [u8] {
-        self.bytes
-    }
-
     fn slice(&self, pos: usize, len: usize) -> Result<&'a [u8]> {
         let end = pos.checked_add(len).ok_or(BAD)?;
         self.bytes.get(pos..end).ok_or(BAD)

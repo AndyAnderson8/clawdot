@@ -20,10 +20,10 @@ flowchart LR
 | Module (`crates/wake/src`) | Does |
 |---|---|
 | `flat` | Bounds-checked reader for the FlatBuffers wire format; never indexes unchecked |
-| `model` | Reads the TFLite schema into plain structs; enforces the limits of spec 0007 section 5; refuses unsupported operators by name |
+| `model` | Reads the TFLite schema into plain structs; enforces the limits of spec 0007 section 5, and caps variable names at 256 bytes and everything it copies out of the file at 1 MiB in all, so offsets that point many tables at the same bytes cannot multiply memory; refuses unsupported operators by name |
 | `frontend` | Port of the microfrontend in integer arithmetic, including its 16-bit fixed-point FFT |
 | `kernels` | int8 convolution, depthwise convolution, fully connected, requantisation, logistic table |
-| `interp` | Plans the activation arena from tensor lifetimes, owns the streaming variable buffers, runs the operators; optional tensor trace for comparing with another implementation |
+| `interp` | Plans the activation arena from tensor lifetimes, owns the streaming variable buffers, runs the operators |
 | `engine` | One frontend, one interpreter per word, the sliding-window rule, cutoff |
 | `sha256` | Model hash for `WordInfo` (avoids a dependency) |
 | `crates/device/src/wake_mww.rs` | `MwwEngine`: `WakeEngine` over the above; word ids, provenance, sensitivity to cutoff, refractory |

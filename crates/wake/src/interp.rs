@@ -122,9 +122,6 @@ pub struct Interpreter {
     output: Range<usize>,
     output_quant: (f32, i32),
     output_unsigned: bool,
-    step_outputs: Vec<Vec<(usize, Range<usize>)>>,
-    trace_ids: Vec<usize>,
-    traced: Vec<(usize, Vec<i8>)>,
 }
 
 /// Whether the arena and all variables fit in [`MAX_MEMORY`]. The sizes are summed with saturation and nothing is
@@ -383,8 +380,6 @@ fn classify_constants(sg: &Subgraph, loc: &mut [Option<Loc>]) {
         }
         if t.data.is_some() {
             loc[i] = Some(Loc::Const);
-        } else if t.ty == TensorType::Resource {
-            loc[i] = None;
         }
     }
 }
@@ -532,22 +527,9 @@ impl Interpreter {
             macs: std::cell::Cell::new(0),
         };
         let mut steps = Vec::with_capacity(n_ops);
-        let mut step_outputs = Vec::with_capacity(n_ops);
         let mut sizes = var_sizes;
         for op in &flow {
             steps.push(plan.step(op, &mut sizes)?);
-            let outs = op
-                .outputs
-                .iter()
-                .filter_map(|&t| {
-                    let u = usize::try_from(t).ok()?;
-                    match plan.loc.get(u) {
-                        Some(Some(Loc::Arena(r))) => Some((u, r.clone())),
-                        _ => None,
-                    }
-                })
-                .collect();
-            step_outputs.push(outs);
         }
 
         // Variable buffers.
@@ -586,8 +568,10 @@ impl Interpreter {
             Some(Loc::Arena(r)) => r.clone(),
             _ => return Err(invalid("model output is never written")),
         };
+        let output_unsigned = out_t.ty == TensorType::UInt8;
+        // The plan's borrows end here, so the model moves in rather than being copied.
         let mut me = Self {
-            model: model.clone(),
+            model,
             steps,
             arena: vec![0i8; arena_len],
             vars,
@@ -596,10 +580,7 @@ impl Interpreter {
             input_quant,
             output,
             output_quant,
-            output_unsigned: out_t.ty == TensorType::UInt8,
-            step_outputs,
-            trace_ids: Vec::new(),
-            traced: Vec::new(),
+            output_unsigned,
         };
         me.reset();
         Ok(me)
@@ -665,9 +646,6 @@ impl Interpreter {
             arena,
             vars,
             input: in_range,
-            step_outputs,
-            trace_ids,
-            traced,
             ..
         } = self;
         arena
@@ -675,31 +653,10 @@ impl Interpreter {
             .ok_or(Error::Malformed("input range"))?
             .copy_from_slice(input);
         let file = model.file();
-        for (step, outs) in steps.iter().zip(step_outputs.iter()) {
+        for step in steps.iter() {
             run_step(step, file, arena, vars)?;
-            if !trace_ids.is_empty() {
-                for (id, range) in outs {
-                    if trace_ids.contains(id) {
-                        if let Some(data) = arena.get(range.clone()) {
-                            traced.push((*id, data.to_vec()));
-                        }
-                    }
-                }
-            }
         }
         Ok(())
-    }
-
-    /// Record the named tensors (by their index in the model) as they are produced, for comparing against
-    /// another implementation tensor by tensor. Allocates while on; leave it off in normal use.
-    pub fn trace(&mut self, tensors: &[usize]) {
-        self.trace_ids = tensors.to_vec();
-        self.traced.clear();
-    }
-
-    /// The tensors recorded since [`Interpreter::trace`], in production order, and clear the record.
-    pub fn take_traced(&mut self) -> Vec<(usize, Vec<i8>)> {
-        std::mem::take(&mut self.traced)
     }
 
     /// The raw output value of the last inference.
@@ -776,9 +733,12 @@ impl Plan<'_> {
             ));
         }
         let batches = it.elements() / depth;
-        if ot.elements() != batches * out_c {
-            return Err(invalid("FULLY_CONNECTED output size mismatch"));
-        }
+        // In 64 bits: on a 32-bit device `batches * out_c` could wrap to the output size and plan billions of
+        // multiply-accumulates past both checks.
+        let outputs = (batches as u64)
+            .checked_mul(out_c as u64)
+            .filter(|&n| n == ot.elements() as u64)
+            .ok_or_else(|| invalid("FULLY_CONNECTED output size mismatch"))?;
         let scales = filter_scales(w_t, out_c, 0, what)?;
         if scales.len() != 1 {
             return Err(unsupported("FULLY_CONNECTED with per-channel weights"));
@@ -787,7 +747,7 @@ impl Plan<'_> {
         let (out_scale, out_zp) = scalar_quant(ot, what)?;
         let (lo, hi) = activation_range(activation, out_zp);
         let bias = self.bias(op, 2, out_c, what)?;
-        self.account((batches * out_c) as u64, depth as u64)?;
+        self.account(outputs, depth as u64)?;
         Ok(Step::Fc(Box::new(Fc {
             batches,
             depth,
@@ -1044,8 +1004,11 @@ impl Plan<'_> {
         if k_h == 0 || k_w == 0 {
             return Err(invalid("empty convolution kernel"));
         }
-        let (out_h, pad_h) = out_size(in_h, k_h, stride_h, dilation_h, padding);
-        let (out_w, pad_w) = out_size(in_w, k_w, stride_w, dilation_w, padding);
+        let too_big = || invalid(format!("{what}: kernel, stride or dilation too large"));
+        let (out_h, pad_h) =
+            out_size(in_h, k_h, stride_h, dilation_h, padding).ok_or_else(too_big)?;
+        let (out_w, pad_w) =
+            out_size(in_w, k_w, stride_w, dilation_w, padding).ok_or_else(too_big)?;
         if dims4(ot, what)? != [n, out_h, out_w, out_c] {
             return Err(invalid(format!(
                 "{what}: output shape differs from the computed one"
