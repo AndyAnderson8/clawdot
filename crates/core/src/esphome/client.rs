@@ -243,7 +243,12 @@ where
         .map_err(|_| "connect timed out".to_owned())?
         .map_err(|e| format!("connect: {e}"))?;
     let _ = stream.set_nodelay(true);
-    let mut link = open_link(stream, dev, t).await?;
+    // A device that vanishes (power or Wi-Fi lost) stops reading, and a write to it then waits for the system's
+    // TCP retransmission timeout, about 15 minutes, with the loop stuck inside it: no tick, no dead-peer check, no
+    // redial. A write that has not finished within the dead-peer time ends the connection instead (REQ-ESP-006).
+    let mut link = open_link(stream, dev, t)
+        .await?
+        .with_write_timeout(t.dead_after);
     let info = setup(&mut link, t).await?;
     link.send(&Msg::SubscribeVoice {
         subscribe: true,
@@ -258,6 +263,27 @@ where
     // into a stop capture on this transport (REQ-VOI-020 applies to the native satellite protocol).
     let mut settings = pipeline.settings.clone();
     settings.dialog.interrupt_while_working = false;
+    // A device's voice run has one speech phase: the first audio after the question is taken as the answer and
+    // ends the run. A progress phrase played while the assistant works would be that audio, and the real answer
+    // would then arrive with no run behind it, so this transport plays none (REQ-ESP-008, REQ-AST-020).
+    settings.progress_speech = false;
+    // A device that cannot play an announcement (no media server to fetch it from, or neither the announce
+    // feature nor a media player to play it on) must not take one: the session would report it spoken, a ringing
+    // timer would be dropped from the waiting queue as said, and a line meant for a speaker that can play it would
+    // be taken first. Such a device gets an announcer that nothing speaks through, so it is never asked
+    // (REQ-ESP-010: announcements are declined).
+    if media.is_none() || (info.flags & flags::ANNOUNCE == 0 && info.media_key.is_none()) {
+        eprintln!(
+            "clawdot: esphome {}: announcements are not offered to this device ({})",
+            clean(&dev.name),
+            if media.is_none() {
+                "no media server is configured"
+            } else {
+                "it can neither announce nor play media"
+            }
+        );
+        settings.announcer = satellite::Announcer::default();
+    }
     let session = Guard(tokio::spawn(satellite::run_session(
         core_io,
         Arc::clone(&pipeline.stt),
@@ -502,9 +528,8 @@ struct Bridge<IO> {
     run: Option<Run>,
     /// The pipeline wants microphone audio.
     listening: bool,
-    /// The pipeline is working on an answer.
-    thinking: bool,
-    /// The next reply belongs to an abandoned run and is thrown away.
+    /// The next reply belongs to an abandoned run and is thrown away. It is cleared by that reply, or when the
+    /// pipeline goes idle without one (the abandoned turn had nothing to say, or failed).
     discard: bool,
     /// Reply audio arriving from the pipeline.
     rec: Option<Vec<u8>>,
@@ -542,7 +567,6 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             reply_mode,
             run: None,
             listening: false,
-            thinking: false,
             discard: false,
             rec: None,
             live: None,
@@ -798,7 +822,6 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             Message::StreamStop => self.listening = false,
             Message::SetIndicator(i) => self.indicator(i).await?,
             Message::AudioStart(_) => {
-                self.thinking = false;
                 self.live = None;
                 self.rec = if self.begin_live().await? {
                     None
@@ -859,9 +882,17 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
     }
 
     async fn indicator(&mut self, i: Indicator) -> Result<(), String> {
+        if matches!(i, Indicator::Idle | Indicator::Error | Indicator::Muted)
+            && self.rec.is_none()
+            && self.live.is_none()
+        {
+            // The pipeline is no longer working and no reply is arriving: a turn abandoned while it worked has
+            // ended without a word (a silent command, or a failure). Its reply will never come, so the next one
+            // belongs to a new run and must not be thrown away in its place (REQ-ESP-009).
+            self.discard = false;
+        }
         match i {
             Indicator::Thinking => {
-                self.thinking = true;
                 if let Some(run) = &mut self.run {
                     if matches!(run.stage, Stage::Waking(_) | Stage::Listening) {
                         run.stage = Stage::Thinking;
@@ -872,7 +903,6 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
                 }
             }
             Indicator::Error | Indicator::Muted => {
-                self.thinking = false;
                 if self.run.take().is_some() {
                     if i == Indicator::Error {
                         self.ev(
@@ -885,7 +915,6 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
                 }
             }
             Indicator::Idle => {
-                self.thinking = false;
                 let silent = matches!(
                     self.run,
                     Some(Run {
@@ -1214,6 +1243,91 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             self.silence(100).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod discard_tests {
+    use super::*;
+
+    /// A bridge for a device with a speaker on the API connection. The device's and the pipeline's ends of its
+    /// pipes are returned so they stay open; they are large enough that nothing written here waits for a reader.
+    fn bridge() -> (Bridge<DuplexStream>, DuplexStream, DuplexStream) {
+        let (near, device) = tokio::io::duplex(1 << 20);
+        let (sat_io, pipeline) = tokio::io::duplex(1 << 20);
+        let (_, sat_wr) = tokio::io::split(sat_io);
+        let info = Info {
+            friendly: "dot".into(),
+            flags: flags::VOICE_ASSISTANT | flags::API_AUDIO | flags::SPEAKER,
+            media_key: None,
+        };
+        let b = Bridge::new(
+            Link::plain(near),
+            sat_wr,
+            Timing::default(),
+            false,
+            None,
+            ReplyMode::Whole,
+            info,
+        );
+        (b, device, pipeline)
+    }
+
+    /// A run that has reached the thinking stage and is then given up by the device.
+    async fn abandon_while_thinking(b: &mut Bridge<DuplexStream>) {
+        b.run = Some(Run {
+            stage: Stage::Thinking,
+        });
+        b.abort_run().await.unwrap();
+        assert!(b.discard, "the abandoned turn's reply is to be thrown away");
+    }
+
+    /// The pipeline sends a whole spoken reply.
+    async fn reply(b: &mut Bridge<DuplexStream>) {
+        b.on_session(Message::AudioStart(AudioFormat::PCM_16K_MONO))
+            .await
+            .unwrap();
+        b.on_session(Message::AudioChunk {
+            format: AudioFormat::PCM_16K_MONO,
+            timestamp_ms: None,
+            payload: vec![1; 640],
+        })
+        .await
+        .unwrap();
+        b.on_session(Message::AudioStop).await.unwrap();
+    }
+
+    // REQ-ESP-009: a turn abandoned while it worked that ends without a word (a silent command, or a failure)
+    // does not take the next run's reply with it, and that run does not wait in the thinking stage for ever.
+    #[tokio::test]
+    async fn req_esp_009_a_silent_abandoned_turn_does_not_eat_the_next_reply() {
+        for end in [Indicator::Idle, Indicator::Error, Indicator::Muted] {
+            let (mut b, _device, _pipeline) = bridge();
+            abandon_while_thinking(&mut b).await;
+            b.indicator(end).await.unwrap();
+            assert!(!b.discard, "{end:?} ends the abandoned turn");
+            b.run = Some(Run {
+                stage: Stage::Thinking,
+            });
+            reply(&mut b).await;
+            assert!(b.out.is_some(), "{end:?}: the reply is going to the device");
+            assert_eq!(b.run.as_ref().map(|r| r.stage), Some(Stage::Speaking));
+        }
+    }
+
+    // REQ-ESP-009: the abandoned turn's own reply is still thrown away, even if an indicator arrives while it does.
+    #[tokio::test]
+    async fn req_esp_009_the_abandoned_turns_own_reply_is_thrown_away() {
+        let (mut b, _device, _pipeline) = bridge();
+        abandon_while_thinking(&mut b).await;
+        b.on_session(Message::AudioStart(AudioFormat::PCM_16K_MONO))
+            .await
+            .unwrap();
+        b.indicator(Indicator::Idle).await.unwrap();
+        assert!(b.discard, "a reply is arriving, so the turn has not ended");
+        b.on_session(Message::AudioStop).await.unwrap();
+        assert!(b.out.is_none() && b.done_at.is_none(), "nothing is played");
+        assert!(!b.discard, "the thrown-away reply ends the discard");
     }
 }
 

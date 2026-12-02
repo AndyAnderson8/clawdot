@@ -6,6 +6,7 @@
 //! and does not try to resynchronise.
 
 use super::proto::{Msg, read_varint};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Largest payload accepted from a device.
@@ -92,6 +93,8 @@ pub struct Link<IO> {
     io: IO,
     rx: Vec<u8>,
     mode: Mode,
+    /// Longest one message may take to write; `None` waits as long as the socket does.
+    write_timeout: Option<Duration>,
 }
 
 impl<IO: AsyncRead + AsyncWrite + Unpin> Link<IO> {
@@ -101,6 +104,7 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Link<IO> {
             io,
             rx: Vec::new(),
             mode: Mode::Plain,
+            write_timeout: None,
         }
     }
 
@@ -111,7 +115,19 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Link<IO> {
             io,
             rx,
             mode: Mode::Noise(Box::new(t)),
+            write_timeout: None,
         }
+    }
+
+    /// Bound how long one message may take to write. A peer that stops reading (a device that lost power or its
+    /// network) fills the socket's buffer, and a plain write then waits for the system to give up on the
+    /// connection, which for TCP is many minutes. With the bound, such a write fails like a write to a closed
+    /// connection and the caller ends the link. One message is at most a few kilobytes, so a live peer sends it
+    /// long before the bound.
+    #[must_use]
+    pub fn with_write_timeout(mut self, limit: Duration) -> Self {
+        self.write_timeout = Some(limit);
+        self
     }
 
     fn take(&mut self) -> Result<Option<(u32, Vec<u8>)>, String> {
@@ -157,7 +173,8 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Link<IO> {
     /// Send one message.
     ///
     /// # Errors
-    /// A message for a write failure or an unsendable message.
+    /// A message for a write failure, a write that took longer than the write timeout, or an unsendable message.
+    /// After a timeout part of the message may have been written, so the link must not be used again.
     pub async fn send(&mut self, m: &Msg) -> Result<(), String> {
         let (ty, payload) = m.encode();
         let bytes = match &mut self.mode {
@@ -165,10 +182,14 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Link<IO> {
             #[cfg(feature = "esphome-noise")]
             Mode::Noise(t) => t.seal(ty, &payload)?,
         };
-        self.io
-            .write_all(&bytes)
-            .await
-            .map_err(|e| format!("write: {e}"))
+        let write = self.io.write_all(&bytes);
+        let written = match self.write_timeout {
+            Some(limit) => tokio::time::timeout(limit, write)
+                .await
+                .map_err(|_| "write: the device is not reading".to_owned())?,
+            None => write.await,
+        };
+        written.map_err(|e| format!("write: {e}"))
     }
 }
 
@@ -230,6 +251,33 @@ mod tests {
             }
             while let Ok(Some(_)) = take_plain(&mut buf) {}
         }
+    }
+
+    // REQ-ESP-006, REQ-ESP-012: a device that stops reading (it lost power or its network) cannot hold a write for
+    // ever; the write fails once the bound has passed, so the connection ends and is dialled again.
+    #[tokio::test]
+    async fn req_esp_006_a_write_to_a_peer_that_stops_reading_times_out() {
+        let (a, _never_read) = tokio::io::duplex(64);
+        let mut link = Link::plain(a).with_write_timeout(Duration::from_millis(100));
+        let audio = Msg::VoiceAudio {
+            data: vec![0; 1024],
+            end: false,
+        };
+        let started = std::time::Instant::now();
+        let e = tokio::time::timeout(Duration::from_secs(10), link.send(&audio))
+            .await
+            .expect("the write gave up by itself")
+            .unwrap_err();
+        assert!(e.contains("not reading"), "{e}");
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        // Without a bound the same write would still be waiting.
+        let (b, _never_read) = tokio::io::duplex(64);
+        let mut unbounded = Link::plain(b);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), unbounded.send(&audio))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

@@ -192,6 +192,11 @@ async fn rig_keys(
     tokio::spawn(async move {
         while let Some(ask) = rx.recv().await {
             let _ = asked_tx.send(ask.text.clone());
+            // Like the real assistant, which says progress phrases while it works by default (REQ-AST-020), when
+            // it is given somewhere to say them.
+            if let Some(progress) = &ask.progress {
+                let _ = progress.send("One moment.".to_owned());
+            }
             if let Some(hold) = hold.as_mut() {
                 let _ = hold.wait_for(|open| *open).await;
             }
@@ -261,6 +266,12 @@ impl Rig {
         (c, sub)
     }
 
+    /// Whether a device like `spec` can play announcements here: there is a file server to fetch them from, and
+    /// it has the announce feature or a media player (REQ-ESP-010).
+    fn can_announce(&self, spec: Spec) -> bool {
+        self.media_base.is_some() && (spec.flags & flags::ANNOUNCE != 0 || spec.media_player)
+    }
+
     /// Accept the client and finish a successful setup.
     async fn ready(&self, spec: Spec) -> Conn {
         let (c, sub) = self.connect(spec).await;
@@ -271,14 +282,18 @@ impl Rig {
                 flags: 1
             })
         );
-        // The pipeline session registers shortly after setup.
-        timeout(PATIENCE, async {
-            while self.announcer.connected() != 1 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("the pipeline session never started");
+        // The pipeline session registers for announcements shortly after setup, when the device can play them.
+        // (One that cannot is never registered; its voice runs need no wait, since what the device sends is
+        // read in order once the session is up.)
+        if self.can_announce(spec) {
+            timeout(PATIENCE, async {
+                while self.announcer.connected() != 1 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the pipeline session never started");
+        }
         c
     }
 
@@ -611,15 +626,62 @@ async fn req_esp_010_without_announce_support_the_media_player_is_used() {
     assert!(!http_get(&media_url.unwrap()).await.is_empty());
 }
 
-// REQ-ESP-010: with no file server an announcement is declined without wedging the pipeline.
+// REQ-ESP-010: with no file server an announcement is declined, so it is not reported spoken (a timer's line
+// stays waiting for a speaker that can say it), and the device still answers questions.
 #[tokio::test]
 async fn req_esp_010_no_file_server_means_no_announcement_but_no_hang() {
-    let rig = rig(false).await;
+    let mut rig = rig(false).await;
     let mut c = rig.ready(Spec::full()).await;
-    assert!(rig.announcer.announce("Anyone there?").await);
-    // Nothing is sent; the pipeline returns to idle after the follow-up window.
-    rig.until_idle(&mut c, "the pipeline returned to idle")
-        .await;
+    // A question is answered, so the pipeline session is up; it is still not offered announcements.
+    c.send(start_run()).await;
+    speak(&mut c, 1200, false).await;
+    let (kinds, _) = until_run_end(&mut c).await;
+    assert!(kinds.contains(&event::TTS_STREAM_END), "{kinds:?}");
+    assert_eq!(rig.asked.recv().await.unwrap(), "what is on my plate");
+    assert_eq!(rig.announcer.connected(), 0);
+    assert!(!rig.announcer.announce("Anyone there?").await);
+    assert!(!rig.announcer.is_available().await);
+}
+
+// REQ-ESP-010: a device with neither the announce feature nor a media player cannot play an announcement even with
+// a file server, so it declines them too, and does not take a line meant for a speaker that can play it.
+#[tokio::test]
+async fn req_esp_010_a_device_that_cannot_play_announcements_declines_them() {
+    let rig = rig(true).await;
+    let spec = Spec {
+        flags: flags::VOICE_ASSISTANT | flags::API_AUDIO | flags::SPEAKER,
+        media_player: false,
+        ..Spec::full()
+    };
+    assert!(!rig.can_announce(spec));
+    let mut c = rig.ready(spec).await;
+    c.send(start_run()).await;
+    speak(&mut c, 1200, false).await;
+    until_run_end(&mut c).await;
+    assert_eq!(rig.announcer.connected(), 0);
+    assert!(!rig.announcer.announce("Anyone there?").await);
+}
+
+// REQ-ESP-008, REQ-AST-020: the device's run has one speech phase, so no progress phrase is played on it; the
+// first audio of the run is the answer, and the answer is not lost.
+#[tokio::test]
+async fn req_esp_008_a_progress_phrase_is_not_taken_for_the_reply() {
+    let mut rig = rig(false).await;
+    let mut c = rig.ready(Spec::full()).await;
+    c.send(start_run()).await;
+    speak(&mut c, 1200, false).await;
+    let (kinds, audio) = until_run_end(&mut c).await;
+    assert_eq!(
+        kinds.iter().filter(|k| **k == event::TTS_START).count(),
+        1,
+        "{kinds:?}"
+    );
+    assert_eq!(
+        audio.len(),
+        "You have nothing.".len() * 50 * 2,
+        "the reply is the answer, not \"One moment.\""
+    );
+    assert_eq!(rig.asked.recv().await.unwrap(), "what is on my plate");
 }
 
 // REQ-ESP-009

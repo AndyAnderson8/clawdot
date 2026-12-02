@@ -171,7 +171,8 @@ impl MediaStore {
         }
     }
 
-    /// Change how long a live response may stay open and how long it may wait for new audio.
+    /// Change how long a live response may stay open and how long it may wait for new audio (tests shorten them).
+    #[cfg(test)]
     #[must_use]
     pub fn with_live_limits(mut self, open: Duration, idle: Duration) -> Self {
         self.live_open = open;
@@ -301,28 +302,33 @@ async fn handle(mut stream: tokio::net::TcpStream, store: MediaStore) {
         Some(Body::Whole(w)) => Some(w),
         _ => None,
     };
-    let reply: Vec<u8> = match whole {
+    // The head, then the file straight from the shared copy the store holds. Building one reply buffer would copy
+    // the whole file (up to 4 MiB) for every request, 16 MiB with four downloads at once.
+    let (head, body): (Vec<u8>, Option<Arc<Vec<u8>>>) = match whole {
         Some(wav) => {
             let head_only = parsed.as_ref().is_some_and(|(_, h)| *h);
-            let mut r = format!(
+            let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                 wav.len()
             )
             .into_bytes();
-            if !head_only {
-                r.extend_from_slice(&wav);
-            }
-            r
+            (head, (!head_only).then_some(wav))
         }
-        None if parsed.is_some() => {
-            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
-        }
-        None => {
-            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
-        }
+        None if parsed.is_some() => (
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            None,
+        ),
+        None => (
+            b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            None,
+        ),
     };
-    let _ = tokio::time::timeout(Duration::from_secs(30), async {
-        let _ = stream.write_all(&reply).await;
+    let _ = tokio::time::timeout(WRITE_TIMEOUT, async {
+        if stream.write_all(&head).await.is_ok()
+            && let Some(wav) = &body
+        {
+            let _ = stream.write_all(wav).await;
+        }
         let _ = stream.shutdown().await;
     })
     .await;
@@ -512,6 +518,15 @@ mod tests {
         let ok = fetch(addr, &format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n")).await;
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.contains("Content-Length: 48"), "{ok}");
+        // The body after the head is the file, byte for byte.
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).await.unwrap();
+        let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        assert_eq!(&raw[at + 4..], &wav_from_pcm(&[1, 2, 3, 4])[..]);
         let head = fetch(addr, &format!("HEAD {path} HTTP/1.1\r\n\r\n")).await;
         assert!(
             head.starts_with("HTTP/1.1 200") && head.ends_with("\r\n\r\n"),

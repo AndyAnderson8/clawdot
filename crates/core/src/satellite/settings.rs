@@ -93,6 +93,11 @@ pub struct Settings {
     pub reply_lead: Duration,
     /// The language replies are cut into sentences in, and a spoken stop is read in.
     pub lang: &'static Language,
+    /// Whether plan and progress phrases (REQ-AST-020) are spoken on this speaker while a turn works. When off, a
+    /// question is asked with nowhere to send them, so the only speech of a turn is its answer. The ESPHome client
+    /// turns it off: a device's voice run has one speech phase, and a phrase played before the answer would be
+    /// taken for the answer and end the run (spec 0004, REQ-ESP-008).
+    pub progress_speech: bool,
 }
 
 impl Default for Settings {
@@ -113,6 +118,7 @@ impl Default for Settings {
             rt_cooldown: Duration::from_secs(60),
             reply_lead: Duration::from_secs(2),
             lang: crate::lang::DEFAULT,
+            progress_speech: true,
         }
     }
 }

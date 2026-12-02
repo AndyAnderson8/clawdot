@@ -65,8 +65,7 @@ pub mod flags {
     pub const SPEAKER: u32 = 2;
     /// The device can carry audio inside the API connection.
     pub const API_AUDIO: u32 = 4;
-    /// The device reports timers.
-    pub const TIMERS: u32 = 8;
+    // The value 8 is `TIMERS` (the device reports timers), which this client does not use (spec 0004, out of scope).
     /// The device can play announcements.
     pub const ANNOUNCE: u32 = 16;
     /// The device can start a conversation after an announcement.
