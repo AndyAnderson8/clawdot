@@ -34,7 +34,7 @@ To apply when the GitHub repository is created. They make the server enforce the
 The required context is the job named `gate` in `.github/workflows/ci.yml`. If the check name shown in the UI differs, update the ruleset, not the workflow.
 
 ## Secrets
-None required for CI today. A release workflow uses the default `GITHUB_TOKEN` with `contents: write`.
+None required for CI today. Every workflow job gets the default `GITHUB_TOKEN` read-only, and checkouts do not keep it in `.git/config`. Only the `publish` job of the release workflow has `contents: write`; it runs after the gates passed in a read-only job and runs no repository code. Actions from outside the `actions/` organisation are pinned by commit SHA (Dependabot updates them).
 
 ## When outside contributors arrive (not yet needed)
 - Add a pull-request rule to the `dev` ruleset requiring one approving review, with the repository admin (the maintainer) as a bypass actor, since the maintainer's path is `scripts/land.sh`.

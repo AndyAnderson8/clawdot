@@ -34,7 +34,9 @@ jobs:
       rust: ${{ steps.d.outputs.rust }}
       portal: ${{ steps.d.outputs.portal }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - id: d
         run: |
           if [ -f Cargo.toml ]; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
@@ -44,8 +46,9 @@ jobs:
     name: commits (conventional, human-only)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Check commit messages and identities
         env:
@@ -53,7 +56,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           base="${BASE_SHA:-}"
-          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+          # A new branch has no "before", and after a force-push the old tip is not in this clone: measure from dev.
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] ||
+            ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             base=$(git merge-base origin/dev "$HEAD_SHA" 2>/dev/null || git rev-list --max-parents=0 "$HEAD_SHA" | tail -1)
           fi
           scripts/check-commit-msg.sh --range "$base..$HEAD_SHA"
@@ -62,7 +67,9 @@ jobs:
     name: docs (links, requirement IDs)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: scripts/check-docs.sh
       - name: Personal-data guard (hashed denylist, see docs/process/personal-data.md)
         run: node scripts/check-personal.mjs
@@ -71,10 +78,12 @@ jobs:
     name: scripts (shellcheck)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: |
-          for f in scripts/*.sh .githooks/* .claude/hooks/*.sh; do bash -n "$f"; done
-          shellcheck -x scripts/*.sh .githooks/* .claude/hooks/*.sh
+          for f in scripts/*.sh scripts/dev/*.sh .github/scripts/*.sh .githooks/* .claude/hooks/*.sh; do bash -n "$f"; done
+          shellcheck -x scripts/*.sh scripts/dev/*.sh .github/scripts/*.sh .githooks/* .claude/hooks/*.sh
           scripts/test-policy.sh
 
   rust:
@@ -83,9 +92,12 @@ jobs:
     if: needs.detect.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          rustflags: "-D warnings"
           components: rustfmt, clippy
       - name: Formatting
         run: cargo fmt --all --check
@@ -95,7 +107,7 @@ jobs:
         run: cargo test --workspace --locked
       - name: Dependency policy
         if: hashFiles('deny.toml') != ''
-        uses: EmbarkStudios/cargo-deny-action@v2
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
 
   # Feature combinations on x86_64 (architecture review D1). `default` repeats the `rust` job on purpose: it keeps
   # the three variants side by side, and the cache makes it cheap.
@@ -115,9 +127,12 @@ jobs:
           - name: no-default-features
             flags: "--no-default-features"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          rustflags: "-D warnings"
           components: clippy
           cache-key: features-${{ matrix.name }}
       - name: Lint (warnings are errors)
@@ -155,9 +170,12 @@ jobs:
           - name: full
             features: "esphome-satellite,esphome-noise,hive,realtime"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          rustflags: "-D warnings"
           cache-key: dot-${{ matrix.name }}
       - name: Install cross (pinned, checksum verified)
         run: |
@@ -176,7 +194,7 @@ jobs:
       - name: Size budget (spec 0002, 8 MiB)
         run: bash .github/scripts/dot-size.sh "${{ matrix.name }}" "target/${TARGET}/release/clawdot"
       - name: Keep the binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clawdot-armv7-${{ matrix.name }}
           path: target/${{ env.TARGET }}/release/clawdot
@@ -192,8 +210,10 @@ jobs:
       run:
         working-directory: portal
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version-file: portal/.nvmrc
           cache: npm
@@ -226,15 +246,16 @@ jobs:
           CI: "true"
           CHROME: /usr/bin/google-chrome
 
+  # Only the release-specific checks: every other gate already runs as its own job above on the same push.
   release-check:
     name: release readiness
     if: startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - run: scripts/check.sh --release "${GITHUB_REF_NAME#release/}"
+          persist-credentials: false
+      - run: scripts/check.sh --release-only "${GITHUB_REF_NAME#release/}"
 
   gate:
     name: gate
@@ -243,8 +264,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Every required job passed (skipped jobs are fine)
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo '${{ toJSON(needs) }}'
+          printf '%s\n' "$NEEDS"
           if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}; then
             echo "A required job failed."; exit 1
           fi

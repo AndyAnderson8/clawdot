@@ -129,7 +129,7 @@ scripts/release.sh publish X.Y.Z    # HUMAN ONLY: merges dev into main with a me
 
 `publish` runs the release gate, asks the human to type the tag to confirm (it needs an interactive terminal, so agents cannot run it), merges `dev` into `main` with a **merge commit** pushed only after CI passes on that exact commit, **tags the merge commit** `vX.Y.Z`, and pushes the tag. The tag triggers the `release` workflow.
 
-Release gate (beyond the normal gates): `CHANGELOG.md` has an entry for the version, the working tree is clean, and the Cargo workspace version matches. The `release` workflow then builds the artifacts, **ships `CHANGELOG.md` in the release package**, and publishes the GitHub Release with notes generated from the commits. From v1.0 the changelog is also embedded in the build and shown in the UI "About" page (REQ-CFG-013).
+Release gate (beyond the normal gates): `CHANGELOG.md` has an entry for the version, the working tree is clean, and the Cargo workspace version matches. The `release` workflow then runs every gate again on the tagged commit with a read-only token, builds the artifacts, **ships `CHANGELOG.md` in the release package**, and publishes the GitHub Release with notes generated from the commits. From v1.0 the changelog is also embedded in the build and shown in the UI "About" page (REQ-CFG-013).
 
 `main` only ever receives merge commits (`dev` into `main` for a release, a `hotfix/*` branch into `main` for a hotfix), and each is pushed only after CI has passed on that exact commit, so every commit on `main` has passed the `gate`. The version tag points at the `Merge dev into main (release vX.Y.Z)` commit.
 
