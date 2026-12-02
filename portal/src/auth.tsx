@@ -6,7 +6,7 @@ import { api, failText, keep } from "./api.ts";
 import { Logo, Wordmark } from "./brand.tsx";
 import { Forgot } from "./forgot.tsx";
 import { useBusy } from "./parts.tsx";
-import { fail, say, start, useApp } from "./store.ts";
+import { attempt, say, start, useApp } from "./store.ts";
 
 const LEDS = 12;
 
@@ -74,6 +74,8 @@ function PasswordField(props: {
   onInput: (v: string) => void;
   autoComplete: string;
   placeholder?: string;
+  /** What the box holds, for the show button's name ("password", "repeated password"). */
+  what?: string;
 }): JSX.Element {
   const [shown, setShown] = useState(false);
   const common = {
@@ -94,6 +96,7 @@ function PasswordField(props: {
           type="button"
           aria-pressed={shown}
           aria-controls={props.id}
+          aria-label={(shown ? "Hide " : "Show ") + (props.what ?? "password")}
           onClick={() => setShown(!shown)}
         >
           {shown ? "Hide" : "Show"}
@@ -116,8 +119,8 @@ export function Setup(): JSX.Element {
   const [pw2, setPw2] = useState("");
   const [busy, run] = useBusy();
   const finish = (body: { mode: string; password?: string }) =>
-    run(async () => {
-      try {
+    run(() =>
+      attempt(async () => {
         const r = await api<{ token?: string }>("POST", "/api/setup", body);
         // Cleared only now: a refusal or a lost connection leaves what was typed to try again.
         setPw1("");
@@ -125,10 +128,8 @@ export function Setup(): JSX.Element {
         keep(r.token);
         say("");
         await start();
-      } catch (x) {
-        fail(x);
-      }
-    });
+      }),
+    );
   const setPassword = (ev: Event) => {
     ev.preventDefault();
     if (pw1 !== pw2) {
@@ -157,7 +158,14 @@ export function Setup(): JSX.Element {
           onInput={setPw1}
           placeholder="8 or more characters"
         />
-        <PasswordField id="pw2" label="Repeat the password" autoComplete="new-password" value={pw2} onInput={setPw2} />
+        <PasswordField
+          id="pw2"
+          label="Repeat the password"
+          what="repeated password"
+          autoComplete="new-password"
+          value={pw2}
+          onInput={setPw2}
+        />
         <p class="authhint" role="status" id="pwhint">
           {pw1 || pw2 ? pairHint(pw1, pw2) : "Webhooks have their own tokens; this password is only for this page."}
         </p>

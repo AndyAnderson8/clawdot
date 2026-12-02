@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import type { SettingField, Settings } from "../../src/types.ts";
 
-export type SettingMeta = Pick<SettingField, "kind" | "min" | "max" | "max_length" | "choices" | "live" | "group">;
+export type SettingMeta = Pick<SettingField, "kind" | "min" | "max" | "max_length" | "choices" | "live">;
 
 export const META: Record<string, SettingMeta> = JSON.parse(
   readFileSync(new URL("../fixtures/settings-meta.json", import.meta.url), "utf8"),

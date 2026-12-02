@@ -100,7 +100,6 @@ export async function activityLog(c: Ctx): Promise<void> {
       id: 8 + i,
       ts: 1,
       day: 1,
-      turn: 8 + i,
       trigger: "voice",
       tool: "set_timer",
       tier: "reversible",

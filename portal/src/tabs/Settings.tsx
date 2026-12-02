@@ -354,6 +354,7 @@ function GroupForm(props: GroupProps & { onSaved: () => void }): JSX.Element {
                 <button
                   class="plain small"
                   type="button"
+                  aria-label={"Remove " + labelOf(sp.key)}
                   onClick={() => {
                     setVals({ ...vals, [sp.key]: "" });
                     setShown({ ...shown, [sp.key]: false });

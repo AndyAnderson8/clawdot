@@ -7,8 +7,6 @@ export interface Provider {
   url: string;
   /** A sensible first model; empty when it depends on what the person has installed. */
   model: string;
-  /** The usual name of the environment variable that holds the key; empty when none is needed. */
-  keyEnv: string;
   note: string;
 }
 
@@ -18,7 +16,6 @@ export const PROVIDERS: Provider[] = [
     name: "OpenRouter",
     url: "https://openrouter.ai/api/v1",
     model: "openai/gpt-4o-mini",
-    keyEnv: "OPENROUTER_API_KEY",
     note: "One account that reaches models from many makers.",
   },
   {
@@ -26,7 +23,6 @@ export const PROVIDERS: Provider[] = [
     name: "OpenAI",
     url: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
-    keyEnv: "OPENAI_API_KEY",
     note: "The makers of ChatGPT.",
   },
   {
@@ -34,7 +30,6 @@ export const PROVIDERS: Provider[] = [
     name: "Anthropic",
     url: "https://api.anthropic.com/v1",
     model: "claude-sonnet-5-5",
-    keyEnv: "ANTHROPIC_API_KEY",
     note: "The makers of Claude, through their OpenAI-compatible address.",
   },
   {
@@ -42,7 +37,6 @@ export const PROVIDERS: Provider[] = [
     name: "Custom",
     url: "",
     model: "",
-    keyEnv: "",
     note: "Any other service that speaks the OpenAI style of request, or a model you run yourself. You give its address.",
   },
 ];

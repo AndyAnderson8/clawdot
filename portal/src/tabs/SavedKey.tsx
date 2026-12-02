@@ -14,6 +14,8 @@ export function SavedKey(props: {
   /** For element ids: `<id>key`, `<id>hint`, `<id>save`, `<id>replace`, `<id>remove`, `<id>msg`. */
   id: string;
   label: string;
+  /** What the key is called in its buttons' names, for example `speech key`, so two keys on one page differ. */
+  named: string;
   what: string;
   /** Where to PUT `{key}` and DELETE, for example `/api/speech/key`. */
   path: string;
@@ -79,10 +81,22 @@ export function SavedKey(props: {
             <code id={props.id + "hint"} class="keyhint">
               {hint}
             </code>
-            <button class="plain small" type="button" id={props.id + "replace"} onClick={() => setReplacing(true)}>
+            <button
+              class="plain small"
+              type="button"
+              id={props.id + "replace"}
+              aria-label={"Replace the " + props.named}
+              onClick={() => setReplacing(true)}
+            >
               Replace
             </button>
-            <button class="plain small" type="button" id={props.id + "remove"} onClick={() => void remove()}>
+            <button
+              class="plain small"
+              type="button"
+              id={props.id + "remove"}
+              aria-label={"Remove the " + props.named}
+              onClick={() => void remove()}
+            >
               Remove
             </button>
           </div>

@@ -47,7 +47,7 @@ export const STRESS: Record<string, unknown> = {
       repeat: null,
     },
   ],
-  endpoints: [endpoint(inputName, "claude-code", t - 100)],
+  endpoints: [endpoint(inputName, "claude-code")],
   events: [
     {
       id: 1,
@@ -67,7 +67,6 @@ export const STRESS: Record<string, unknown> = {
       enabled: true,
       confirm: true,
       source: "http",
-      origin: "portal",
       deletable: true,
       tier: "costly",
       tier_default: "costly",
@@ -92,8 +91,6 @@ export const STRESS: Record<string, unknown> = {
       connected: false,
       error: "connection refused by " + longUrl,
       deletable: true,
-      origin: "portal",
-      token_env: "A_VERY_LONG_ENVIRONMENT_VARIABLE_NAME_FOR_THE_TOKEN",
       tools: [
         {
           name: "mcp_" + longName,
@@ -125,7 +122,6 @@ export const STRESS: Record<string, unknown> = {
       id: 1,
       ts: t - 60,
       day: 1,
-      turn: 1,
       trigger: "event:" + inputName,
       tool: longName,
       tier: "costly",

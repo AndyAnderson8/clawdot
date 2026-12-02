@@ -70,7 +70,11 @@ export function Speakers(): JSX.Element {
                     </div>
                   </div>
                   {peerLink(p.address, p.port) ? (
-                    <a href={peerLink(p.address, p.port) ?? undefined} rel="noreferrer">
+                    <a
+                      href={peerLink(p.address, p.port) ?? undefined}
+                      rel="noreferrer"
+                      aria-label={"Open its page, " + p.name}
+                    >
                       Open its page
                     </a>
                   ) : null}

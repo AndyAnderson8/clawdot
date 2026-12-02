@@ -16,8 +16,8 @@ import {
   type SkillFile,
 } from "../forms.ts";
 import { Field, useBusy } from "../parts.tsx";
-import { attempt, change, fail, loadExt, say, useApp, usePolled } from "../store.ts";
-import type { Skill } from "../types.ts";
+import { attempt, change, loadExt, say, useApp, usePolled } from "../store.ts";
+import type { Extensions, Skill } from "../types.ts";
 import { ask } from "../confirm.tsx";
 
 const MAX_FILE_BYTES = 64 * 1024;
@@ -161,7 +161,7 @@ function SkillImport(props: { onDone: () => void }): JSX.Element {
   const addNow = async () => {
     if (!list) return;
     const skills = list.found.filter((s) => !off.includes(s.name));
-    try {
+    await attempt(async () => {
       const { folders, plain } = skillImports(skills, raw);
       const tooBig = skillSendProblem(folders, plain);
       if (tooBig) {
@@ -171,11 +171,7 @@ function SkillImport(props: { onDone: () => void }): JSX.Element {
       let added = 0;
       const left: string[] = [];
       const send = async (body: unknown) => {
-        const r = await api<{ import?: { added: number; skipped: string[] } | null }>(
-          "POST",
-          "/api/skills/import",
-          body,
-        );
+        const r = await api<Extensions>("POST", "/api/skills/import", body);
         added += r.import?.added ?? 0;
         left.push(...(r.import?.skipped ?? []));
       };
@@ -190,9 +186,7 @@ function SkillImport(props: { onDone: () => void }): JSX.Element {
           (left.length ? " Left out: " + left.length + "." : ""),
       );
       props.onDone();
-    } catch (x) {
-      fail(x);
-    }
+    });
   };
   const chosen = list ? list.found.length - off.length : 0;
   return (
@@ -373,12 +367,29 @@ export function Skills(): JSX.Element {
   const setMany = async (list: Skill[], enabled: boolean) => {
     // A skill that has not been read and accepted cannot be turned on, so it is left alone here.
     const todo = list.filter((k) => k.enabled !== enabled && !(enabled && k.needs_review));
-    await attempt(async () => {
-      for (const k of todo) await api("POST", "/api/skills/enabled", { name: k.name, enabled });
+    let done = 0;
+    const all = await attempt(async () => {
+      for (const k of todo) {
+        await api("POST", "/api/skills/enabled", { name: k.name, enabled });
+        done++;
+      }
+      return true;
     });
     await loadExt();
-    if (todo.length)
-      say(todo.length + (todo.length === 1 ? " skill turned " : " skills turned ") + (enabled ? "on." : "off."));
+    const how = enabled ? "on" : "off";
+    // A failure has already been shown; when some went through before it, say how far it got.
+    if (all && todo.length) say(todo.length + (todo.length === 1 ? " skill turned " : " skills turned ") + how + ".");
+    else if (!all && done)
+      say(
+        "Only " +
+          done +
+          " of " +
+          todo.length +
+          " skills turned " +
+          how +
+          ": the next one failed, so the rest are as before.",
+        true,
+      );
   };
   const toggle = (k: Skill) =>
     change(

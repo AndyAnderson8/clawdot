@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   attention,
+  isRefusal,
   requestDays,
   lastHeard,
   recentItems,
@@ -18,7 +19,7 @@ const ready: Status = {
   speaker: { connected: true, available: true },
   voice: { configured: true },
   muted: false,
-  quiet_hours: { set: false, active: false },
+  quiet_hours: { active: false },
 };
 
 test("the speaker's state is told in words, from the device's own state when it gives one", () => {
@@ -43,7 +44,7 @@ test("attention lists each problem with where to fix it, most important first, a
       speaker: { connected: false },
       voice: { configured: false },
       muted: true,
-      quiet_hours: { set: true, active: true },
+      quiet_hours: { active: true },
     },
     "open",
   );
@@ -59,6 +60,14 @@ test("attention lists each problem with where to fix it, most important first, a
   assert.match(all.find((a) => a.id === "muted")!.why, /mute button/);
   // Unknown is not flagged.
   assert.deepEqual(attention({ llm: { configured: true } }, "password"), []);
+});
+
+test("a state or a refusal named like an inherited property is unknown, not a crash", () => {
+  const odd = { ...ready, speaker: { ...ready.speaker, state: "constructor" } } as unknown as Status;
+  assert.equal(speakerView(odd).headline, "Ready.");
+  assert.equal(isRefusal("constructor"), false);
+  assert.equal(isRefusal("toString"), false);
+  assert.equal(isRefusal("muted"), true);
 });
 
 test("a test phrase is blocked, with a reason and a fix link, only when the device says it cannot work", () => {
@@ -81,7 +90,6 @@ test("a test phrase is blocked, with a reason and a fix link, only when the devi
 const rec = (id: number, ts: number, over: Partial<AuditRecord> = {}): AuditRecord => ({
   id,
   ts,
-  turn: 1,
   trigger: "voice",
   tool: "set_timer",
   tier: "reversible",
@@ -152,7 +160,7 @@ test("the speaker waiting for a device is explained, not just refused", () => {
 test("a newer version is a notice with where to read about it, and nothing when there is none", () => {
   const up = {
     available: true,
-    latest: { version: "0.2.0", notes: "", page: "", published: "" },
+    latest: { version: "0.2.0", notes: "", page: "" },
   } as never;
   const list = attention(ready, "password", up);
   assert.deepEqual(

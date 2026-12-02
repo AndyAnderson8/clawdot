@@ -149,6 +149,7 @@ export function TimeField(props: {
         <button
           class="plain small"
           type="button"
+          aria-label={"Clear " + label}
           onClick={() => {
             setH("");
             setM("");

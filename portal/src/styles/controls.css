@@ -220,11 +220,6 @@ legend {
   font-weight: 500;
   cursor: pointer;
 }
-.choices {
-  display: grid;
-  gap: var(--spacing-1);
-}
-.choices label,
 label.inline {
   display: flex;
   align-items: center;

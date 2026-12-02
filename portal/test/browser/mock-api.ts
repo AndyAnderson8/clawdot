@@ -83,8 +83,8 @@ export function adapterSetup(name: string): string[] {
 }
 
 /** One entry of the endpoint listing, with its adapter's set-up lines as the device gives them. */
-export function endpoint(name: string, adapter: string, createdAt: number): Json {
-  return { name, adapter, enabled: true, created_at: createdAt, setup: adapterSetup(adapter) };
+export function endpoint(name: string, adapter: string): Json {
+  return { name, adapter, setup: adapterSetup(adapter) };
 }
 
 /** One entry of the settings listing: the setting's description from the fixture, and its value and source. */
@@ -101,7 +101,6 @@ function auditSeed(t: number): Json[] {
     id,
     ts: t - (100 - id) * 60,
     day: 1,
-    turn: id,
     trigger: "voice",
     args: {},
     ...o,
@@ -121,9 +120,9 @@ function auditSeed(t: number): Json[] {
       decision: "held",
       args: { room: "<b>kitchen</b>", token: "[redacted]" },
     }),
-    rec(3, { tool: "set_light", tier: "costly", decision: "approved", held_id: 2, status: "ok", result: "ok" }),
-    rec(4, { tool: "set_light", tier: "costly", decision: "declined", held_id: 2 }),
-    rec(5, { tool: "home_toggle", tier: "costly", decision: "blocked:cap", args: { id: 7 }, note: "daily cap" }),
+    rec(3, { tool: "set_light", tier: "costly", decision: "approved", status: "ok", result: "ok" }),
+    rec(4, { tool: "set_light", tier: "costly", decision: "declined" }),
+    rec(5, { tool: "home_toggle", tier: "costly", decision: "blocked:cap", args: { id: 7 } }),
     rec(6, {
       tool: "github_prs",
       tier: "costly",
@@ -202,7 +201,7 @@ function seed(mode: string): Json {
       },
     ],
     nextId: 3,
-    endpoints: [endpoint("claude-code", "claude-code", t - 100)],
+    endpoints: [endpoint("claude-code", "claude-code")],
     events: [
       {
         id: 1,
@@ -233,7 +232,6 @@ function seed(mode: string): Json {
         enabled: true,
         confirm: true,
         source: "http",
-        origin: "portal",
         deletable: true,
         tier: "costly",
         tier_default: "costly",
@@ -257,8 +255,6 @@ function seed(mode: string): Json {
         enabled: true,
         connected: true,
         deletable: true,
-        origin: "portal",
-        token_env: "HA_TOKEN",
         tools: [
           {
             name: "home_toggle",
@@ -277,7 +273,6 @@ function seed(mode: string): Json {
       current: "0.1.0-test",
       enabled: true,
       source: "api.github.com",
-      checking: false,
       last_checked: t - 3600,
       error: null,
       available: false,
@@ -287,7 +282,6 @@ function seed(mode: string): Json {
       supervised: true,
       phase: "",
       apply_error: null,
-      installed: null,
     },
     notesOn: true,
     speechOn: false,
@@ -391,10 +385,9 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
     realtime: {
       configured: !!st["realtimeKey"],
       built: st["realtimeBuilt"] !== false,
-      provider: "openai",
       key_hint: st["realtimeKey"] || null,
     },
-    voice_info: { language: "en", stt_model: "whisper", tts_model: "voice-1", provider: "speech.example" },
+    voice_info: { stt_model: "whisper", tts_model: "voice-1", provider: "speech.example" },
     speech_configured: !!st["speechOn"],
     speakers_listen: "0.0.0.0:3336",
     ...(note ? { note } : {}),
@@ -426,6 +419,11 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       log.push({ method: m, path, body, auth, query: (req.url ?? "").split("?")[1] ?? "" });
       const seg = path.slice(5).split("/");
       const err = (code: number, message: string) => send(code, { error: message });
+      // A test can make chosen calls fail: `refuse` gives a status and a message for each call to turn away.
+      const refuse = st["refuse"] as
+        ((method: string, path: string, body: Json | null) => [number, string] | undefined) | undefined;
+      const refused = refuse?.(m, path, body);
+      if (refused) return err(refused[0], refused[1]);
 
       // Without sign-in
       if (m === "GET" && path === "/api/auth")
@@ -486,7 +484,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
               configured_parts: st["hwLeds"] !== false ? ["leds"] : [],
             },
             clock_valid: true,
-            satellites: 1,
             llm: { configured: true, model: "test-model" },
             usage: {
               requests_today: 3,
@@ -498,7 +495,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
             speaker: { connected: true, available: true },
             voice: { configured: true },
             muted: false,
-            quiet_hours: { set: false, active: false },
+            quiet_hours: { active: false },
             ...(st["statusExtra"] as Json | undefined),
           },
         });
@@ -517,8 +514,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       }
       if (m === "GET" && path === "/api/about")
         return send(200, {
-          version: "0.1.0-test",
-          build: { version: "0.1.0-test", profile: "release", os: "linux", arch: "aarch64", features: ["tz", "tls"] },
+          build: { profile: "release", os: "linux", arch: "aarch64", features: ["tz", "tls"] },
           changelog: "## [0.1.0]\n- First release",
         });
       if (m === "GET" && path === "/api/models") return send(200, { models: ["model-b", "model-a", "free/model-c"] });
@@ -652,7 +648,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         const list = () => ({
           enabled: st["notesOn"],
           notes,
-          limits: { max_notes: 50, max_note_chars: 200, max_total_bytes: 8192 },
+          limits: { max_notes: 50, max_note_chars: 200 },
         });
         if (m === "GET") {
           const q = (new URL(req.url ?? "", "http://x").searchParams.get("q") ?? "").toLowerCase().trim();
@@ -717,8 +713,8 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         return send(200, {
           records,
           next_before: hit.length > limit ? records[records.length - 1]!["id"] : null,
-          log: { bytes: 2048, max_file_bytes: 262144, corrupt_lines: 0, write_errors: 0 },
-          policy: { dry_run: false, max_actions_per_day: 100, max_costly_per_day: 20 },
+          log: { max_file_bytes: 262144, corrupt_lines: 0, write_errors: 0 },
+          policy: { dry_run: false },
         });
       }
 
@@ -758,7 +754,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         if (m === "POST" && seg.length === 1) {
           if (eps.some((e) => e["name"] === body.name)) return err(409, "That name is taken.");
           const spoken = body.spoken_name ?? null;
-          eps.push({ ...endpoint(body.name, body.adapter, now()), spoken_name: spoken });
+          eps.push({ ...endpoint(body.name, body.adapter), spoken_name: spoken });
           return send(201, {
             name: body.name,
             adapter: body.adapter,
@@ -797,7 +793,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
               enabled: true,
               confirm: body.confirm,
               source: "http",
-              origin: "portal",
               deletable: true,
             });
             return send(200, ext());
@@ -830,7 +825,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
               enabled: true,
               connected: true,
               deletable: true,
-              origin: "portal",
               tools: [],
             });
             return send(200, ext());

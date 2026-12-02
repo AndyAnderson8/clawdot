@@ -24,7 +24,6 @@ export interface AppState {
   ext: Extensions | null;
   /** Webhook tokens just made or rotated, kept in memory only until the page closes. */
   fresh: Record<string, string>;
-  spoke: boolean;
   /** Bumped to make every open tab fetch its own data again. */
   tick: number;
   toast: { text: string; bad: boolean };
@@ -45,7 +44,6 @@ let state: AppState = {
   overview: null,
   ext: null,
   fresh: {},
-  spoke: false,
   tick: 0,
   toast: { text: "", bad: false },
 };
@@ -224,6 +222,20 @@ export async function change(method: string, path: string, body: unknown, okText
   } catch (x) {
     fail(x);
     return false;
+  }
+}
+
+/**
+ * Ask the device again how long its reset window has left. The sign-in page calls this every few seconds, so a window
+ * opened at the speaker while the page is open shows the new-password form, and the form goes when the window closes.
+ * A failure says nothing: the next poll tries again, and a toast every few seconds would bury the page.
+ */
+export async function refreshWindow(): Promise<void> {
+  try {
+    const st = await api<AuthState>("GET", "/api/auth");
+    set({ windowSecs: st.reset_window_secs ?? 0 });
+  } catch {
+    /* asked again shortly */
   }
 }
 

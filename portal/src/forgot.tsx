@@ -1,17 +1,33 @@
 // A forgotten password on a speaker with no shell: the way back in (REQ-CFG-071..073), and the box that appears while a reset window is open.
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { api, failText, keep } from "./api.ts";
 import { useBusy } from "./parts.tsx";
-import { say, start, useApp } from "./store.ts";
+import { refreshWindow, say, start, useApp } from "./store.ts";
 
 const GUIDE = "https://github.com/AndyAnderson8/clawdot/blob/dev/docs/guides/forgot-password.md";
+/** How often the sign-in page asks whether a reset window has opened or closed, in milliseconds. */
+const WINDOW_POLL_MS = 3000;
 
 /** On the sign-in page: how to get back in, and the form that appears while the speaker's reset window is open. */
 export function Forgot(): JSX.Element {
   const s = useApp();
   const [pw, setPw] = useState("");
   const [busy, run] = useBusy();
+
+  // Shown only on the sign-in page, so the polling stops once someone signs in. Paused while the tab is hidden, and
+  // one question at a time.
+  useEffect(() => {
+    let out = false;
+    const t = setInterval(() => {
+      if (out || document.hidden) return;
+      out = true;
+      void refreshWindow().finally(() => {
+        out = false;
+      });
+    }, WINDOW_POLL_MS);
+    return () => clearInterval(t);
+  }, []);
 
   const send = async (ev: Event) => {
     ev.preventDefault();
