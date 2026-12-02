@@ -202,6 +202,125 @@ fn req_dev_005_stop_acts_locally_with_no_core() {
 }
 
 #[test]
+fn req_dev_005_a_local_stop_ends_the_uplink_in_always_on_mode() {
+    // Always-on keeps the microphone open for the wake word after the turn ends, so closing capture is not what
+    // stops the audio going to the core: the stop itself must.
+    let rec = Rec::default();
+    let mut parts = scripted_parts(&rec, press("stop"), true);
+    parts.input = Box::new(WavIn::new(vec![1000; 320 * 50], 0));
+    let mut dev = DaemonDevice::new(
+        parts,
+        DaemonConfig {
+            always_on: true,
+            ..DaemonConfig::default()
+        },
+    );
+    dev.set_online(true);
+    dev.mic_active(true);
+    assert!(dev.read_mic().is_some(), "the core asked: audio flows");
+    dev.pump_local();
+    assert_eq!(dev.stops(), 1);
+    assert!(
+        dev.read_mic().is_none(),
+        "after a local stop no microphone audio goes to the core"
+    );
+    assert!(dev.read_mic().is_none());
+    // The core asks again: the next turn's audio flows.
+    dev.mic_active(true);
+    assert!(dev.read_mic().is_some());
+    // A new session starts with the uplink open too.
+    let mut dev2 = DaemonDevice::new(
+        {
+            let mut p = scripted_parts(&rec, press("stop"), true);
+            p.input = Box::new(WavIn::new(vec![1000; 320 * 50], 0));
+            p
+        },
+        DaemonConfig {
+            always_on: true,
+            ..DaemonConfig::default()
+        },
+    );
+    dev2.mic_active(true);
+    dev2.pump_local();
+    assert!(dev2.read_mic().is_none());
+    dev2.session_open();
+    assert!(
+        dev2.read_mic().is_some(),
+        "a new session reopens the uplink"
+    );
+}
+
+#[test]
+fn req_dev_015_a_new_session_is_told_about_a_local_mute() {
+    // `hello` carries no mute state and a core starts every session unmuted, so a mute made on the device (with
+    // or without an earlier core) is sent again when a session opens.
+    let rec = Rec::default();
+    let mut dev = DaemonDevice::new(
+        scripted_parts(&rec, press("mute"), true),
+        DaemonConfig::default(),
+    );
+    dev.pump_local();
+    assert!(dev.status().muted);
+    // An earlier session took the change.
+    assert_eq!(dev.poll_mute_change(), Some(true));
+    assert_eq!(dev.poll_mute_change(), None);
+    dev.session_open();
+    assert_eq!(
+        dev.poll_mute_change(),
+        Some(true),
+        "the new session hears about the mute"
+    );
+    // An unmuted device has nothing to say.
+    let mut dev = DaemonDevice::new(scripted_parts(&rec, vec![], true), DaemonConfig::default());
+    dev.session_open();
+    assert_eq!(dev.poll_mute_change(), None);
+}
+
+#[test]
+fn req_dev_020_quit_works_while_the_core_is_unreachable() {
+    let rec = Rec::default();
+    let mut dev = DaemonDevice::new(
+        scripted_parts(&rec, vec![ButtonEvent::Quit], true),
+        DaemonConfig::default(),
+    );
+    let mut sleeps = 0u32;
+    // Retries forever: only the quit can end it.
+    let r = run_forever(
+        || Err("refused".to_owned()),
+        &mut dev,
+        &cfg(),
+        None,
+        |_| {
+            sleeps += 1;
+            assert!(sleeps < 1000, "q was ignored while the core was away");
+        },
+    );
+    assert!(r.is_ok(), "{r:?}");
+    assert!(dev.finished());
+}
+
+#[test]
+fn req_dev_014_a_board_without_leds_sounds_one_tone_for_a_wake() {
+    // `listening` follows an accepted wake at once; both have the wake tone as their equivalent, and two would
+    // cut each other off.
+    let rec = Rec::default();
+    let mut dev = DaemonDevice::new(scripted_parts(&rec, vec![], false), DaemonConfig::default());
+    dev.set_online(true);
+    dev.indicator(Indicator::WakeDetected);
+    dev.indicator(Indicator::Listening);
+    assert_eq!(
+        *rec.played.lock().unwrap(),
+        tone::samples(tone::Tone::Wake),
+        "one wake tone"
+    );
+    // Listening that does not follow a wake (the core reopened the microphone) still sounds.
+    rec.played.lock().unwrap().clear();
+    dev.indicator(Indicator::Idle);
+    dev.indicator(Indicator::Listening);
+    assert_eq!(*rec.played.lock().unwrap(), tone::samples(tone::Tone::Wake));
+}
+
+#[test]
 fn req_dev_005_the_stop_button_is_a_gesture_from_the_board_file() {
     // Keys typed on the desktop: `s` is the stop button.
     let rec = Rec::default();

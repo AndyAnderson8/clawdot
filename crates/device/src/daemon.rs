@@ -1,8 +1,9 @@
 //! The daemon: a satellite [`Device`] built from a board's [`Parts`] (REQ-DEV-001, 002, 005, 006, 014, 015, 020).
 //!
 //! It wraps the reference satellite's [`AudioDevice`] and adds what the device layer owns: LED states with
-//! precedence, buttons and gestures, local stop, mute with an honest kind, built-in tones, software ducking and
-//! volume, and quiet hours. Everything protocol-shaped stays in `clawdot_satellite::run`.
+//! precedence, buttons and gestures, local stop, mute with an honest kind, built-in tones, software volume, and
+//! quiet hours. [`GainOut`] can also duck, but nothing calls it yet, so ducking is declared absent (`caps`).
+//! Everything protocol-shaped stays in `clawdot_satellite::run`.
 
 use crate::board::Parts;
 use crate::button::{Action, ActionMap, ButtonEvent, ButtonSource, Gesture, GestureDetector};
@@ -104,7 +105,6 @@ impl<O: AudioOut> AudioOut for GainOut<O> {
 }
 
 /// Turn presses sent from the button handler into a satellite [`Trigger`].
-/// Presses from the button handler, as a satellite trigger.
 #[derive(Debug)]
 pub struct ChannelTrigger(Receiver<Press>);
 
@@ -183,6 +183,11 @@ pub struct DaemonDevice {
     stops: usize,
     admin_reset_pending: bool,
     handshaken: bool,
+    /// A local Stop closed the uplink: no microphone audio goes to the core until it asks again (`mic_active`).
+    /// In always-on mode the capture stays open for the wake word, so this is what ends the turn's audio.
+    uplink_closed: bool,
+    /// A local quit, honoured even while the core is unreachable.
+    quit: bool,
 }
 
 impl std::fmt::Debug for DaemonDevice {
@@ -247,6 +252,8 @@ impl DaemonDevice {
             stops: 0,
             admin_reset_pending: false,
             handshaken: false,
+            uplink_closed: false,
+            quit: false,
         }
     }
 
@@ -355,9 +362,11 @@ impl DaemonDevice {
                 }
             }
             Action::Stop => {
-                // Local first: silence the speaker and close the microphone now, whether or not the core is there.
+                // Local first: silence the speaker and stop sending microphone audio now, whether or not the core
+                // is there.
                 self.inner.stop_playback();
                 self.inner.mic_active(false);
+                self.uplink_closed = true;
                 self.playing = false;
                 self.stops += 1;
                 self.leds.turn(LedState::Idle);
@@ -389,6 +398,7 @@ impl DaemonDevice {
         while let Some(ev) = self.buttons.poll() {
             match ev {
                 ButtonEvent::Quit => {
+                    self.quit = true;
                     let _ = self.trigger.try_send(Press::Quit);
                 }
                 ButtonEvent::AdminReset => self.admin_reset_pending = true,
@@ -429,6 +439,9 @@ impl DaemonDevice {
 
 impl Device for DaemonDevice {
     fn read_mic(&mut self) -> Option<Vec<i16>> {
+        if self.uplink_closed {
+            return None;
+        }
         self.inner.read_mic()
     }
 
@@ -471,8 +484,12 @@ impl Device for DaemonDevice {
             }
         };
         if let Some(s) = led {
+            // `listening` follows an accepted wake at once; its tone would cut the wake tone off and sound twice.
+            let follows_wake = s == LedState::Listening && self.leds.current() == LedState::Wake;
             self.leds.turn(s);
-            self.equivalent_tone(s);
+            if !follows_wake {
+                self.equivalent_tone(s);
+            }
         }
         self.inner.indicator(state);
     }
@@ -487,10 +504,13 @@ impl Device for DaemonDevice {
     }
 
     fn finished(&self) -> bool {
-        self.inner.finished()
+        self.quit || self.inner.finished()
     }
 
     fn mic_active(&mut self, on: bool) {
+        if on {
+            self.uplink_closed = false;
+        }
         self.inner.mic_active(on);
     }
 
@@ -515,7 +535,12 @@ impl Device for DaemonDevice {
 
     fn session_open(&mut self) {
         self.handshaken = true;
+        self.uplink_closed = false;
         self.set_online(true);
+        // A new core session starts unmuted and `hello` carries no mute state: tell it about a local mute.
+        if self.muted {
+            self.pending_mute = Some(true);
+        }
     }
 
     fn playback_idle(&mut self) -> bool {
