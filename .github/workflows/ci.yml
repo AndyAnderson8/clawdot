@@ -269,6 +269,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install ruff (pinned, hashes checked)
+        id: install
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r bridges/requirements-dev.txt
       - name: Unit tests (offline)
         run: |
@@ -276,9 +277,12 @@ jobs:
           if compgen -G 'examples/recipes/test_*.py' > /dev/null; then
             python -B -m unittest discover -s examples/recipes -p 'test_*.py' -q
           fi
+      # Lint and formatting also run when an earlier step failed, so one run reports every problem.
       - name: Lint (ruff check)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m ruff check --config bridges/ruff.toml --output-format=github bridges examples
       - name: Formatting (ruff format; prints the change it wants)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python -m ruff format --diff --config bridges/ruff.toml bridges examples
 
   # Only the release-specific checks: every other gate already runs as its own job above on the same push.
