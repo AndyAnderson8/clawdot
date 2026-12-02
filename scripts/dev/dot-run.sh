@@ -3,11 +3,13 @@
 # respawn entry); it keeps ClawDot running, opens the portal port to the home network, and puts the previous binary
 # back if a new one keeps crashing at start. (SSH is not started here: the image's own voice service owns it, see
 # docs/guides/dot-ssh.md.)
-# Copy it to /data/clawdot/run.sh on the Dot.
+# Copy it to /data/clawdot/run.sh on the Dot. ./env may set CLAWDOT_LAN, the home network allowed to reach the portal
+# (default 192.168.0.0/24).
 cd /data/clawdot || exit 1
 # shellcheck source=/dev/null
 . ./env
 export CLAWDOT_SUPERVISED=1
+lan=${CLAWDOT_LAN:-192.168.0.0/24}
 
 # ClawDot's core knows no device by name. What this one is called, and the light ring the kernel does not list, come
 # from the "device" section of clawdot.json (examples/devices/echo-dot2.json, docs/guides/dot-ssh.md). Say so in the
@@ -18,13 +20,14 @@ note_device() {
 }
 
 ensure_rule() {
-  iptables-legacy -C INPUT -p tcp --dport 3335 -s 192.168.0.0/24 -j ACCEPT 2>/dev/null ||
-    iptables-legacy -I INPUT -p tcp --dport 3335 -s 192.168.0.0/24 -j ACCEPT
+  iptables-legacy -C INPUT -p tcp --dport 3335 -s "$lan" -j ACCEPT 2>/dev/null ||
+    iptables-legacy -I INPUT -p tcp --dport 3335 -s "$lan" -j ACCEPT
 }
 
 fails=0
 while true; do
-  : > clawdot.log
+  # Keep the previous run's log as clawdot.log.1 instead of emptying it: its crash output and the note below survive.
+  [ -f clawdot.log ] && mv -f clawdot.log clawdot.log.1
   note_device
   start=$(date +%s)
   ./clawdot --config clawdot.json --no-console --echo-speech >> clawdot.log 2>&1 &

@@ -46,5 +46,5 @@ for _ in $(seq 1 30); do
   fi
 done
 echo
-echo "dot-push: the portal did not come back within a minute. The supervisor puts the old build back after three quick failures; check $dir/clawdot.log." >&2
+echo "dot-push: the portal did not come back within a minute. The supervisor puts the old build back after three quick failures; check $dir/clawdot.log and $dir/clawdot.log.1 (the run before)." >&2
 exit 1
