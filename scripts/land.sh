@@ -59,8 +59,9 @@ if [ "$tiny" -eq 1 ]; then
   [ "$(current_branch)" = "dev" ] || die "--tiny must be run on dev"
   [ "$(unlanded_commits)" -eq 1 ] || die "--tiny needs exactly one unlanded commit on dev"
   read -r lines files < <(diff_stats HEAD~1 HEAD)
-  [ "$lines" -le "$TINY_MAX_LINES" ] && [ "$files" -le "$TINY_MAX_FILES" ] ||
+  if [ "$lines" -gt "$TINY_MAX_LINES" ] || [ "$files" -gt "$TINY_MAX_FILES" ]; then
     die "that commit is not tiny ($lines lines, $files files; max $TINY_MAX_LINES/$TINY_MAX_FILES). Move it to a branch."
+  fi
   mode=$(gate_mode) || exit 1
   if [ "$mode" = stabilization ]; then
     gate_skip_notice
