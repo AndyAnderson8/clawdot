@@ -50,7 +50,8 @@ pub struct ServeOptions {
     pub max_connections: usize,
     /// Reply streams open at once (each holds a connection for a long time).
     pub max_streams: usize,
-    /// Connections one address may hold at once, so a single host cannot take every slot (T12).
+    /// Connections one source may hold at once, so a single host cannot take every slot (T12). A source is an
+    /// IPv4 address or an IPv6 /64 prefix ([`crate::limit::IpLimiter`]).
     pub max_per_ip: usize,
     /// How long a client may take to send request headers.
     pub header_timeout: Duration,
@@ -111,7 +112,8 @@ pub async fn serve(
             () = &mut shutdown => return Ok(()),
         };
         // Shed load instead of queueing it: a flood must not grow memory (REQ-NFR-110), and one
-        // address must not be able to take every slot by opening sockets and saying nothing.
+        // source (an IPv4 address or an IPv6 /64) must not be able to take every slot by opening sockets
+        // and saying nothing (REQ-SEC-008).
         let Some(ip_guard) = per_ip.try_acquire(peer.ip()) else {
             drop(stream);
             continue;

@@ -132,7 +132,7 @@ where
     T: Synthesizer + Send + Sync + 'static,
 {
     let slots = Arc::new(Semaphore::new(settings.max_sessions));
-    let per_ip = crate::limit::IpLimiter::new(settings.max_per_ip);
+    let per_ip = crate::limit::IpLimiter::per_address(settings.max_per_ip);
     tokio::pin!(shutdown);
     loop {
         let (stream, peer) = tokio::select! {
