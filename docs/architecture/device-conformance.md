@@ -29,12 +29,12 @@ Each case is a function named for its requirement (`req_dev_005_stop_without_the
 | 007 | The update mode is declared (`ab` is skipped: signatures and rollback need the unit) |
 | 008 | The board file validates; an unknown key, an impossible rate, a future schema, a shell-looking argument and a `..` path are each refused naming the key |
 | 012 | The file claims at least the minimum hardware; below it is refused |
-| 013 | Stripped profile: absent LEDs, buttons and hardware mute are declared absent, each has an equivalent, the error state still makes a sound |
+| 013 | Stripped profile: absent LEDs, buttons and hardware mute are declared absent, each has an equivalent, the error state still makes a sound, and (ducking being absent) no tone plays over a reply |
 | 014 | Built-in tones play locally with no core |
 | 015 | Software mute is never reported as hardware; no microphone audio while muted |
-| 016 | Skipped with a reason on every board today: the daemon has no other audio source to duck and does not read the board's duck level. `GainOut` ducking is covered by a unit test of its own |
+| 016 | Skipped with a reason on every board today: the daemon plays one sound at a time and controls no other audio, so both kinds of ducking are declared absent (case 013 checks the equivalent). The `duck` hook of `GainOut` is covered by a unit test of its own |
 | 017 | The wake-engine seam (frame in, detection out, muted means not fed) and push-to-talk from the board's talk button |
-| 019 | Forbidden paths and `..` are refused |
+| 019 | Forbidden paths are refused, also when written another way (`//`, `/./`), and so is `..` |
 | 020 | Bounded button queue keeping the newest event; with no core the LED says offline and the mute button still works |
 | 021 | The daemon manifest has no C build step or `-sys` dependency |
 

@@ -156,12 +156,6 @@ impl ConfiguredBoard {
         self.led_out = Some(out);
         self
     }
-
-    /// The board file.
-    #[must_use]
-    pub fn file(&self) -> &BoardFile {
-        &self.file
-    }
 }
 
 fn native_ok(rate: u32, channels: u32, format: PcmFormat, key: &str) -> Result<(), String> {

@@ -2,30 +2,21 @@
   "schema": 1,
   "board": "echo-dot2",
   "description": "Amazon Echo Dot 2nd generation (biscuit). Values from R-07; items that need a real button press or a test on the unit are listed in docs/architecture/board-support.md.",
-  "hardware": { "arch": "armv7", "ram_mb": 512, "microphones": 7, "speakers": 1 },
-  "detect": {
-    "files": [
-      { "path": "/sys/bus/i2c/devices/0-003f/name", "equals": "is31fl3236" }
-    ]
-  },
+  "hardware": { "ram_mb": 512, "microphones": 7, "speakers": 1 },
   "audio": {
     "capture": {
       "kind": "alsa",
       "device": "hw:0,24",
       "rate": 16000,
       "format": "S24_3LE",
-      "channels": 9,
-      "mic_channels": [0],
-      "reference_channels": []
+      "channels": 9
     },
     "playback": {
       "kind": "alsa",
       "device": "hw:0,23",
       "rate": 48000,
       "format": "S16_LE",
-      "channels": 2,
-      "volume_control": "PCM Playback Volume",
-      "duck": { "kind": "software", "level_pct": 30 }
+      "channels": 2
     }
   },
   "buttons": [
@@ -45,7 +36,6 @@
   },
   "leds": {
     "driver": "ledctrl",
-    "count": 12,
     "brightness_pct": 100,
     "quiet_brightness_pct": 10,
     "states": {
@@ -60,16 +50,14 @@
       "alarm": "ready-alarm",
       "inbox": "notice",
       "volume": "volume_step-{nn}"
-    },
-    "frame": { "path": "/sys/bus/i2c/devices/0-003f/frame", "encoding": "rgb444_text" }
+    }
   },
-  "mute": { "kind": "software", "state_file": "/sys/devices/soc/10010000.keypad/amz_privacy/state" },
+  "mute": { "kind": "software" },
   "wifi": { "interface": "wlan0", "control_dir": "/data/misc/wifi/sockets" },
   "clock": { "floor": "2023-11-14", "prefer_verified_by": "https-date" },
   "features": { "aec": true, "on_device_wake": true, "bluetooth_sink": false, "bluetooth_source": false, "spotify_connect": false },
   "update": { "mode": "ab" },
   "takeover": {
-    "stop": [],
     "forbidden": [
       "/sys/devices/soc/10010000.keypad/amz_privacy/power_button_state",
       "/sys/devices/soc/10010000.keypad/amz_privacy/privacy_trigger",

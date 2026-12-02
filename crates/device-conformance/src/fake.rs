@@ -4,7 +4,7 @@ use clawdot_device::daemon::DaemonDevice;
 use clawdot_protocol::message::{AudioCodec, Hello, Message, PROTOCOL_VERSION, Welcome};
 use clawdot_protocol::{Decoder, Limits, encode};
 use clawdot_satellite::audio::{AudioError, AudioOut};
-use clawdot_satellite::{Config, DEAD_AFTER, Report};
+use clawdot_satellite::{Config, DEAD_AFTER};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -37,13 +37,6 @@ impl Rec {
     #[must_use]
     pub fn stop_count(&self) -> usize {
         self.stops.lock().map_or(0, |s| *s)
-    }
-
-    /// Forget what was played.
-    pub fn clear(&self) {
-        if let Ok(mut p) = self.played.lock() {
-            p.clear();
-        }
     }
 }
 
@@ -194,8 +187,6 @@ impl CoreConn {
 pub struct Session {
     /// The script's result.
     pub script: Result<(), String>,
-    /// The daemon's result.
-    pub device_result: Result<Report, String>,
     /// The device, for inspection.
     pub device: DaemonDevice,
 }
@@ -217,7 +208,6 @@ pub fn run_session(
         Err(e) => {
             return Session {
                 script: Err(format!("cannot listen: {e}")),
-                device_result: Err("not run".into()),
                 device,
             };
         }
@@ -259,19 +249,14 @@ pub fn run_session(
         wake_on_connect: false,
         dead_after: DEAD_AFTER,
     };
-    let device_result = match TcpStream::connect(("127.0.0.1", port)) {
-        Ok(sock) => {
-            // Bound the run: the device stops when the core hangs up, which happens when the script returns.
-            clawdot_satellite::run(sock, &mut device, &cfg)
-        }
-        Err(e) => Err(format!("cannot connect: {e}")),
-    };
+    // The device's own result is not kept: the script's result is what the core saw, and that is what a case
+    // judges.
+    if let Ok(sock) = TcpStream::connect(("127.0.0.1", port)) {
+        // Bound the run: the device stops when the core hangs up, which happens when the script returns.
+        let _ = clawdot_satellite::run(sock, &mut device, &cfg);
+    }
     let script = core
         .join()
         .unwrap_or_else(|_| Err("the scripted core panicked".into()));
-    Session {
-        script,
-        device_result,
-        device,
-    }
+    Session { script, device }
 }

@@ -29,10 +29,10 @@ cat >"$work/board.json" <<EOF
 {
   "schema": 1, "board": "rehearsal",
   "description": "Paced recording as the microphone, a file as the speaker.",
-  "hardware": { "arch": "x86_64", "ram_mb": 4096, "microphones": 1, "speakers": 1 },
+  "hardware": { "ram_mb": 4096, "microphones": 1, "speakers": 1 },
   "audio": {
-    "capture": { "kind": "command", "command": ["$py", "$repo/scripts/dev/replay/pace.py", "$work/feed.s16"], "rate": 16000, "format": "S16_LE", "channels": 1, "mic_channels": [0] },
-    "playback": { "kind": "command", "command": ["$py", "$repo/scripts/dev/replay/sink.py", "$work/reply.raw"], "rate": 16000, "format": "S16_LE", "channels": 1, "duck": { "kind": "software", "level_pct": 30 } }
+    "capture": { "kind": "command", "command": ["$py", "$repo/scripts/dev/replay/pace.py", "$work/feed.s16"], "rate": 16000, "format": "S16_LE", "channels": 1 },
+    "playback": { "kind": "command", "command": ["$py", "$repo/scripts/dev/replay/sink.py", "$work/reply.raw"], "rate": 16000, "format": "S16_LE", "channels": 1 }
   },
   "buttons": [ { "name": "action", "source": { "kind": "key", "key": "t" } } ],
   "actions": { "action.press": "action" },
