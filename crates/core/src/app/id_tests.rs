@@ -180,6 +180,21 @@ fn deleting_an_endpoint_ends_the_question_it_was_asking() {
     drop(t);
 }
 
+// REQ-EXT-013: once the person answers, the question is no longer held for its caller.
+#[test]
+fn an_answered_question_is_no_longer_waiting() {
+    let c = core();
+    let (_, token) = c.create_endpoint("agent", "generic").unwrap();
+    let t = c.ask_open(&token, LOCALHOST_PEER, &question(), AS).unwrap();
+    let event = c.events()[0].id;
+    assert!(c.ask_pending(event));
+    c.mark_announced(&[event]);
+    c.reply(crate::inbox::reply::ReplyKind::Instruct, "the kitchen")
+        .unwrap();
+    assert!(!c.ask_pending(event), "the answer did not end the question");
+    drop(t);
+}
+
 /// Rewrite the three state files the way the version before endpoint ids wrote them: no `id` on an endpoint, no
 /// `endpoint_id` on an event or a reply.
 fn make_old_format(dir: &TempDir) {

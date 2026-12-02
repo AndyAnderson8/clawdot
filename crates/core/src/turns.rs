@@ -566,12 +566,6 @@ impl Hub {
         self.running.len()
     }
 
-    /// A sender for tasks that need built-in tool calls served by the loop (a realtime session).
-    #[must_use]
-    pub fn tool_sender(&self) -> mpsc::Sender<ToolReq> {
-        self.tool_tx.clone()
-    }
-
     /// Start a turn for `req` now if its speaker is free, or hold it until the speaker's turn ends. `kit`
     /// builds the snapshot and is called only when a task starts. `now` is monotonic seconds ([`crate::sched::Clock::monotonic_secs`]).
     pub fn submit<B>(

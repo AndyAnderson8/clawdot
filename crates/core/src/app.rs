@@ -1154,6 +1154,7 @@ impl Core {
     }
 
     /// The next queued test phrase, if any.
+    #[cfg(test)]
     pub fn take_speech(&self) -> Option<String> {
         self.take_speech_as().map(|(text, _)| text)
     }
@@ -1348,17 +1349,6 @@ impl Core {
         if pruned + lapsed > 0 {
             self.persist(&g, Dirty::INBOX);
         }
-    }
-
-    /// Count of events currently in a given state (tests, metrics).
-    #[must_use]
-    pub fn count_state(&self, f: impl Fn(&EventState) -> bool) -> usize {
-        self.lock()
-            .inbox
-            .events()
-            .iter()
-            .filter(|e| f(&e.state))
-            .count()
     }
 }
 
