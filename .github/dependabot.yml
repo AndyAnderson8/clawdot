@@ -1,3 +1,8 @@
+# Weekly update pull requests against dev for every pinned dependency set. Each one runs the full CI gate,
+# including cargo deny (advisories, yanked crates, licences) and the portal's built-page check, so an update
+# that changes the committed portal page fails until the page is rebuilt on its branch.
+# Minor and patch updates of one ecosystem come as one grouped pull request; a major update comes on its own.
+# Updates reach dev the same way as any change: adopt the bump on a working branch and land it with scripts/land.sh.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,3 +12,43 @@ updates:
       interval: weekly
     commit-message:
       prefix: "ci"
+
+  # Rust: Cargo.lock for the whole workspace. Version requirements in Cargo.toml stay as written; only the lock moves
+  # unless an update needs a new requirement.
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build"
+      include: scope
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # Portal (exact versions, ADR-0016) and its separate lint toolchain.
+  - package-ecosystem: npm
+    directories:
+      - /portal
+      - /portal/lint
+    target-branch: dev
+    schedule:
+      interval: weekly
+    versioning-strategy: increase
+    commit-message:
+      prefix: "build"
+      include: scope
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  # Python bridges: ruff (pinned by hash in requirements-dev.txt) and discord.py (requirements-discord.txt).
+  - package-ecosystem: pip
+    directory: /bridges
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build"
+      include: scope
