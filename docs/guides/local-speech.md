@@ -102,6 +102,10 @@ Downloads: `https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whis
 
 No `key_env`: the servers need no key and plain `http` is accepted for localhost. Whisper.cpp ignores `model`, and the shim ignores `tts_model` and falls back to its default voice for names it does not have (the OpenAI voice `alloy`, say). The client asks for `response_format: "pcm"`, which the shim returns raw at the voice's rate.
 
+### ClawDot on another device
+
+When ClawDot runs on a speaker (the Echo Dot, say) and the speech servers run on a computer on the same home network, start them with `CLAWDOT_TTS_HOST=0.0.0.0 scripts/dev/local-speech.sh start`, so the shim listens on the network as well as on loopback, and set `speech.url` on the speaker to that computer's address, for example `http://192.168.1.20:8082/v1`. Only the shim is opened; `whisper-server` stays on loopback. The shim has no key, so anyone on the home network can use it: keep it off networks you do not trust. Give the computer a fixed address (a DHCP reservation in the router); if it is off or asleep, every spoken turn on the speaker fails with "no answer".
+
 ## Verification checklist
 
 1. **Servers up.** `local-speech.sh status` (or `.ps1`) prints `up` twice.

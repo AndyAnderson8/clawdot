@@ -9,12 +9,14 @@
 #   scripts/dev/local-speech.sh stop      stop them
 #   scripts/dev/local-speech.sh test      speak a sentence and transcribe it back (needs both running)
 # Environment: CLAWDOT_SPEECH_DIR (default ~/clawdot-speech), CLAWDOT_STT_PORT (8081), CLAWDOT_TTS_PORT (8082),
-# CLAWDOT_VOICE (en_US-joe-medium), CLAWDOT_STT_MODEL (base.en), CLAWDOT_STT_THREADS (4).
+# CLAWDOT_VOICE (en_US-joe-medium), CLAWDOT_STT_MODEL (base.en), CLAWDOT_STT_THREADS (4), CLAWDOT_TTS_HOST (127.0.0.1;
+# set 0.0.0.0 when ClawDot runs on another device, such as a speaker, so it can reach port 8082 over the home network).
 set -euo pipefail
 
 dir="${CLAWDOT_SPEECH_DIR:-$HOME/clawdot-speech}"
 stt_port="${CLAWDOT_STT_PORT:-8081}"
 tts_port="${CLAWDOT_TTS_PORT:-8082}"
+tts_host="${CLAWDOT_TTS_HOST:-127.0.0.1}"
 voice="${CLAWDOT_VOICE:-en_US-joe-medium}"
 model="${CLAWDOT_STT_MODEL:-base.en}"
 threads="${CLAWDOT_STT_THREADS:-4}"
@@ -80,7 +82,7 @@ start() {
   fi
   if alive tts; then echo "text to speech already running"; else
     nohup "$dir/piper-venv/bin/python" "$here/piper_openai_shim.py" \
-      --voice-dir "$dir/voices" --voice "$voice" --port "$tts_port" \
+      --voice-dir "$dir/voices" --voice "$voice" --host "$tts_host" --port "$tts_port" \
       --stt-url "http://127.0.0.1:$stt_port" >"$dir/tts.log" 2>&1 &
     echo $! >"$(pidfile tts)"
   fi
