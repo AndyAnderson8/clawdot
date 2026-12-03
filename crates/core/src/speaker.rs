@@ -5,8 +5,8 @@ use crate::app::Core;
 use crate::assistant::describe_fired;
 use crate::inbox::event::Event;
 use crate::inbox::summary::{
-    SummaryConfig, announcement, clamp_for_speech, fallback_summary, short_announcement,
-    summary_prompt,
+    SummaryConfig, announcement, announcement_listens, clamp_for_speech, fallback_summary,
+    short_announcement, summary_prompt,
 };
 use crate::llm::{ChatRequest, Message};
 use crate::runtime::Llm;
@@ -219,7 +219,8 @@ async fn speak_waiting(v: &Voice, waiting: &mut VecDeque<Waiting>) {
     while v.announcer.connected() > 0 {
         let Some(front) = waiting.front() else { break };
         let line = line_after_wait(front, v.core.monotonic_secs());
-        if !v.announcer.announce(&line).await {
+        // A ringing timer or alarm may be stopped or snoozed by voice, so the speaker listens after it.
+        if !v.announcer.announce_and_listen(&line).await {
             break;
         }
         // The terminal shows the line that was spoken, when it was spoken, worded as missed when it waited.
@@ -265,7 +266,9 @@ pub async fn speak(voice: Arc<Voice>, mut rx: mpsc::UnboundedReceiver<Say>) {
                     save_waiting(v, &waiting);
                     speak_waiting(v, &mut waiting).await;
                 } else if v.announcer.connected() > 0 {
-                    v.announcer.announce(&describe_fired(&fired)).await;
+                    v.announcer
+                        .announce_and_listen(&describe_fired(&fired))
+                        .await;
                 }
             }
             Say::Poll { minute, day, llm } => {
@@ -303,7 +306,13 @@ async fn announce_next(v: &Voice, minute: u16, day: i64, llm: Option<&Llm>) {
         if v.echo {
             println!("speaker> {line}");
         }
-        let delivered = !connected || v.announcer.announce(&line).await;
+        let listens = announcement_listens(&next.event, &spoken);
+        let delivered = !connected
+            || if listens {
+                v.announcer.announce_and_listen(&line).await
+            } else {
+                v.announcer.announce(&line).await
+            };
         if delivered {
             v.core.mark_announced(&[next.event.id]);
         }

@@ -8,6 +8,7 @@ use crate::lang::Language;
 use crate::rtvoice::Realtime;
 use crate::voice::Config as DialogConfig;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -98,6 +99,10 @@ pub struct Settings {
     /// turns it off: a device's voice run has one speech phase, and a phrase played before the answer would be
     /// taken for the answer and end the run (spec 0004, REQ-ESP-008).
     pub progress_speech: bool,
+    /// Set, as each reply starts, to whether the follow-up window opens after it (`Dialog::listens_after_reply`).
+    /// A device that runs its own follow-up reads it before the reply plays: the ESPHome client asks the device
+    /// to keep the conversation going only then (REQ-ESP-007). `None` for satellites the server drives itself.
+    pub listen_after_reply: Option<Arc<AtomicBool>>,
 }
 
 impl Default for Settings {
@@ -119,6 +124,7 @@ impl Default for Settings {
             reply_lead: Duration::from_secs(2),
             lang: crate::lang::DEFAULT,
             progress_speech: true,
+            listen_after_reply: None,
         }
     }
 }

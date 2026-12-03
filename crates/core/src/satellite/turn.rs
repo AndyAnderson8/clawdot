@@ -75,6 +75,7 @@ where
             if asked {
                 st.dialog.expect_answer();
             }
+            self.note_follow_up(&st.dialog);
             st.dialog.on_reply_started();
             duck(wr, &mut st.out.music).await?;
             play_audio(wr, &outcome.audio).await?;

@@ -153,6 +153,7 @@ where
                 if r.asked {
                     st.dialog.expect_answer();
                 }
+                self.note_follow_up(&st.dialog);
                 if st.dialog.is_interrupting() {
                     send(wr, &Message::StreamStop).await?;
                 }

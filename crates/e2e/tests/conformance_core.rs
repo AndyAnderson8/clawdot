@@ -289,8 +289,9 @@ fn req_sat_004_to_007_a_spoken_turn_follows_the_documented_sequence() {
     }
     assert_eq!(samples, "Nothing is waiting.".len() * 50);
     sat.send(&Message::PlaybackDone { id: None });
-    // The follow-up window opens a new listening turn without a wake word.
-    sat.expect("follow-up stream-start", |m| {
+    // The reply asks nothing, so the conversation ends: no follow-up window, the next turn needs the wake word
+    // (REQ-VOI-007). The window after a question is covered by the core's own tests.
+    sat.expect_none(Duration::from_millis(500), |m| {
         matches!(m, Message::StreamStart)
     });
 }

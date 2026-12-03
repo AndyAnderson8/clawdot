@@ -30,7 +30,7 @@ not know) is in `clawdot_satellite::run`.
 3. The core replies with `clawdot.stream-start`. Send `audio-chunk` frames until it sends `clawdot.stream-stop`.
    Send nothing while muted.
 4. The core sends `audio-start`, some `audio-chunk`s, and `audio-stop`. Play them, then send
-   `clawdot.playback-done`. The core may immediately ask for more audio (the follow-up window).
+   `clawdot.playback-done`. The core may immediately ask for more audio (the follow-up window, after a reply that waits for an answer).
 5. Answer `ping` with `pong`. If the core goes quiet for about 20 seconds, reconnect with backoff.
 
 ## Rules that matter

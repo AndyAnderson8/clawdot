@@ -42,7 +42,7 @@ pub(super) fn pseudo_tools(conv: &Conversation, by_user: bool) -> Vec<ToolSpec> 
     if by_user {
         v.push(ToolSpec {
         name: ASK_USER.to_owned(),
-        description: "Ask the user a question out loud and wait for the answer. Use it when a detail you need is missing, or when a name could mean more than one thing. Never guess a detail that matters, and always ask before an action on something ambiguous. The turn ends with the question.".to_owned(),
+        description: "Ask the user a question out loud and wait for the answer. Use it when a detail you need is missing, or when a name could mean more than one thing. Never guess a detail that matters, and always ask before an action on something ambiguous. Use it too when you want the user to reply, such as to offer a choice. The turn ends with the question and the speaker keeps listening for the answer; after a reply that does not ask, it stops listening until the wake word.".to_owned(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {"question": {"type": "string", "description": "One short question, in plain speech."}},

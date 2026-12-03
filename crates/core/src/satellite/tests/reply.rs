@@ -120,9 +120,11 @@ where
     p
 }
 
+/// A four-sentence reply that waits for an answer, so the follow-up window opens after it (REQ-VOI-007).
 fn four(_: &str) -> Answer {
     Answer {
         say: "One. Two. Three. Four.".into(),
+        expects_reply: true,
         ..Answer::default()
     }
 }

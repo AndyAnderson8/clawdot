@@ -27,8 +27,8 @@ Now a turn ends when the reply *text* is complete. The session (`satellite/reply
 | Music | Paused at the first sound, resumed (or the queued stream started) once, on `playback-done` after the last sentence. |
 | Stop (REQ-VOI-020) | The action button or a stop phrase drops the `Reply`, with the synthesis in flight: if it had started, `stop-playback` is sent and the reply ends like a finished one; if not, nothing is played and the dialog goes idle. A `playback-done` that arrives before the last sentence also drops it. A wake word during the reply is still ignored (REQ-VOI-012). |
 | Mute | As before: it changes what happens after the reply (no follow-up window); it does not cut speech already started. |
-| Follow-up window, `expects_reply` | Opened once by `playback-done` after the last sentence; `expect_answer` is set when the reply starts. |
-| Synthesis fails on sentence k > 1 | What was played stays played. The stream is closed with `audio-stop`, no error cue, the follow-up window opens as usual, and `clawdot: speech synthesis: <reason>` is logged. Failing on sentence 1: nothing was played, so the error cue, and stream commands that waited run now. |
+| Follow-up window, `expects_reply` | Opened once by `playback-done` after the last sentence, only when the reply waits for an answer; `expect_answer` is set when the reply starts. |
+| Synthesis fails on sentence k > 1 | What was played stays played. The stream is closed with `audio-stop`, no error cue, the follow-up window opens as usual (when the reply waits for an answer), and `clawdot: speech synthesis: <reason>` is logged. Failing on sentence 1: nothing was played, so the error cue, and stream commands that waited run now. |
 | Write timeout, dead-peer tick | Unchanged: the reply arm is just another arm, and writes go through the same timed writer. |
 | Realtime, announcements | Unchanged. |
 | Console and `--voice-in` | Unchanged: `voice_turn` still returns all the audio. |

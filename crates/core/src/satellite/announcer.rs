@@ -11,7 +11,12 @@ pub(super) enum Request {
     /// Would a spoken announcement be accepted right now?
     Probe,
     /// Speak this text, in `voice` when one is given (a portal preview) and in the configured voice otherwise.
-    Speak { text: String, voice: Option<String> },
+    /// `listen`: the line waits for the listener's answer, so the follow-up window opens after it (REQ-VOI-007).
+    Speak {
+        text: String,
+        voice: Option<String>,
+        listen: bool,
+    },
 }
 
 pub(super) struct Announce {
@@ -143,17 +148,29 @@ impl Announcer {
         self.ask(|| Request::Probe).await
     }
 
-    /// Speak `text` on the first satellite that is free. Returns whether anyone did.
+    /// Speak `text` on the first satellite that is free. Returns whether anyone did. The line asks nothing, so
+    /// the speaker goes back to waiting for the wake word after it.
     pub async fn announce(&self, text: &str) -> bool {
-        self.announce_in_voice(text, None).await
+        self.speak(text, None, false).await
+    }
+
+    /// Like [`Announcer::announce`] for a line that waits for the listener's answer (an agent's question, a
+    /// ringing alarm that may be snoozed): the speaker keeps listening after it (REQ-VOI-007).
+    pub async fn announce_and_listen(&self, text: &str) -> bool {
+        self.speak(text, None, true).await
     }
 
     /// Like [`Announcer::announce`], in `voice` for this one line when given. The voice travels with the
     /// request, so the voice every other line uses is never touched.
     pub async fn announce_in_voice(&self, text: &str, voice: Option<&str>) -> bool {
+        self.speak(text, voice, false).await
+    }
+
+    async fn speak(&self, text: &str, voice: Option<&str>, listen: bool) -> bool {
         self.ask(|| Request::Speak {
             text: text.to_owned(),
             voice: voice.map(str::to_owned),
+            listen,
         })
         .await
     }

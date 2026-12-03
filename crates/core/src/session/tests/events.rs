@@ -139,6 +139,35 @@ async fn an_event_turn_cannot_ask_the_user_aloud() {
     );
 }
 
+// REQ-VOI-007, REQ-SEC-012: an answer that asks in plain words keeps the microphone open in a turn the user
+// started, and not in one outside text started.
+#[tokio::test(flavor = "current_thread")]
+async fn a_question_in_plain_words_waits_for_an_answer_only_in_a_user_turn() {
+    let (mut h, mut c, mut u) = (
+        Host::default(),
+        conv(),
+        UsageTracker::new(UsageLimits::default()),
+    );
+    let b = Script::new(vec![text("Kitchen or bedroom?")]);
+    let r = turn(&b, &mut h, &mut c, &mut u, "turn on the light").await;
+    assert!(r.expects_reply, "the user can answer without the wake word");
+    let b = Script::new(vec![text("The light is on.")]);
+    let r = turn(&b, &mut h, &mut c, &mut u, "turn on the light").await;
+    assert!(
+        !r.expects_reply,
+        "an answer that asks nothing ends the conversation"
+    );
+    let b = Script::new(vec![text("Which room do you mean?")]);
+    let r = event_turn(
+        "alerts",
+        &b,
+        inputs(&mut h, &mut c, &mut u, 1002),
+        "say which room",
+    )
+    .await;
+    assert!(!r.expects_reply, "outside text never opens the microphone");
+}
+
 // REQ-SEC-012, REQ-AST-021: the same call in a turn the user started still asks.
 #[tokio::test(flavor = "current_thread")]
 async fn a_turn_the_user_started_can_still_ask_aloud() {

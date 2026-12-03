@@ -267,10 +267,9 @@ pub fn announcement(event: &Event, spoken: &str, more_waiting: usize) -> String 
     } else {
         format!("From {source}: {title}{stop} {spoken}")
     };
-    if event.kind.wants_reply() {
-        out.push_str(" What would you like to do?");
-    } else if event.text.chars().count() > spoken.chars().count().max(200) {
-        out.push_str(" Want details?");
+    if let Some(q) = announcement_question(event, spoken) {
+        out.push(' ');
+        out.push_str(q);
     }
     match more_waiting {
         0 => {}
@@ -278,6 +277,26 @@ pub fn announcement(event: &Event, spoken: &str, more_waiting: usize) -> String 
         n => out.push_str(&format!(" {n} more are waiting.")),
     }
     out
+}
+
+/// What an announcement asks the listener, if anything: what to do about an event that wants a reply, or whether
+/// they want the details of a long one.
+fn announcement_question(event: &Event, spoken: &str) -> Option<&'static str> {
+    if event.kind.wants_reply() {
+        Some("What would you like to do?")
+    } else if event.text.chars().count() > spoken.trim().chars().count().max(200) {
+        Some("Want details?")
+    } else {
+        None
+    }
+}
+
+/// Whether the speaker keeps listening after the announcement for this event (see [`announcement`]): it asks the
+/// listener something, or its sender takes a spoken reply (an agent that can be told to "keep going", REQ-INB-023),
+/// so the answer needs no wake word (REQ-VOI-007). A one-way announcement that asks nothing ends the conversation.
+#[must_use]
+pub fn announcement_listens(event: &Event, spoken: &str) -> bool {
+    !event.no_reply || announcement_question(event, spoken).is_some()
 }
 
 /// A longer, still bounded, spoken reading of the event text for "give me the details".
@@ -546,6 +565,29 @@ mod tests {
         e.status = Some("failed".into());
         assert_eq!(fallback_summary(&e), "clawdot finished, status failed.");
         assert!(!fallback_summary(&e).contains("secret"));
+    }
+
+    // REQ-VOI-007: the speaker keeps listening after an announcement that asks something or whose sender takes a
+    // reply, and not after a one-way line that asks nothing.
+    #[test]
+    fn an_announcement_waits_for_an_answer_only_when_one_is_wanted() {
+        let mut short = event(EventKind::Done, "ok");
+        assert!(
+            announcement_listens(&short, "All tests pass."),
+            "an agent that takes a reply"
+        );
+        short.no_reply = true;
+        assert!(!announcement_listens(&short, "All tests pass."), "one-way");
+        assert!(!announcement(&short, "All tests pass.", 2).contains('?'));
+        let mut long = event(EventKind::Done, &"detail ".repeat(100));
+        long.no_reply = true;
+        assert!(
+            announcement_listens(&long, "All tests pass."),
+            "it offers the details"
+        );
+        let mut asked = event(EventKind::NeedsInput, "x");
+        asked.no_reply = true;
+        assert!(announcement_listens(&asked, ""));
     }
 
     #[test]

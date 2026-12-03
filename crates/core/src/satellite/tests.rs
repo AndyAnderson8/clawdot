@@ -97,10 +97,22 @@ impl Peer {
 }
 
 /// Start a session; the "assistant" answers every question with `answer`.
+/// A session whose assistant answers every question with `answer` and waits for the user's reply, so the
+/// follow-up window opens after each answer (REQ-VOI-007).
 fn start(
     settings: Settings,
     heard: &'static str,
     answer: &'static str,
+) -> (Peer, tokio::task::JoinHandle<Result<(), String>>) {
+    start_answering(settings, heard, answer, true)
+}
+
+/// Like [`start`]; `asks` says whether each answer waits for the user's reply.
+fn start_answering(
+    settings: Settings,
+    heard: &'static str,
+    answer: &'static str,
+    asks: bool,
 ) -> (Peer, tokio::task::JoinHandle<Result<(), String>>) {
     let (near, far) = tokio::io::duplex(1 << 20);
     let (tx, mut rx) = mpsc::channel::<Ask>(4);
@@ -109,7 +121,7 @@ fn start(
             let _ = ask.reply.send(Answer {
                 say: format!("{answer} ({})", ask.text),
                 effects: vec![Effect::VolumeSet(30)],
-                ..Answer::default()
+                expects_reply: asks,
             });
         }
     });
@@ -169,6 +181,7 @@ async fn until(p: &mut Peer, done: impl Fn(&Message) -> bool) -> Vec<Message> {
     }
 }
 
+/// Starts the radio and waits for an answer, so the follow-up window opens and a test can ask again (REQ-VOI-007).
 fn play_jazz(_: &str) -> Answer {
     Answer {
         say: "Playing jazz.".into(),
@@ -176,7 +189,7 @@ fn play_jazz(_: &str) -> Answer {
             url: "http://r.example/jazz".into(),
             title: "jazz".into(),
         }],
-        ..Answer::default()
+        expects_reply: true,
     }
 }
 
