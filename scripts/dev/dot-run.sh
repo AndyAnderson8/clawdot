@@ -10,7 +10,6 @@ cd /data/clawdot || exit 1
 # A missing file must not stop the supervisor: sourcing one that is not there ends a POSIX shell.
 # shellcheck source=/dev/null
 [ -f ./env ] && . ./env
-export CLAWDOT_SUPERVISED=1
 lan=${CLAWDOT_LAN:-192.168.0.0/24}
 port=${CLAWDOT_PORT:-3335}
 

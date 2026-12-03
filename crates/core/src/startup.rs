@@ -1,6 +1,6 @@
 //! Start-up of the `clawdot` binary as one explicit sequence, [`start`]: the effective settings, the clock,
 //! the core and its stores, the management commands, the [`Brain`] and its conversation hub, a recorded
-//! utterance if asked for, the listening socket, the satellite servers, hive discovery and the update check,
+//! utterance if asked for, the listening socket, the satellite servers and hive discovery,
 //! ending in a running [`App`]. Each phase is a function below and fails with the message to print and the
 //! exit code. The order is part of the contract: nothing that reveals a token is printed before the socket
 //! is bound (REQ-CFG-015).
@@ -266,8 +266,6 @@ async fn build_running(
             r.speech.dialect(),
         ));
     }
-    #[cfg(feature = "tls")]
-    start_updates(r, &applied, &core);
     settings.set_extra(settings_extra(r));
     core.set_settings(settings);
     Ok(Running {
@@ -561,37 +559,6 @@ fn make_hub(persona: &str, audit: Arc<AuditLog>, notes: Arc<NoteStore>) -> Hub {
         c.set_notes(Arc::clone(&notes));
         c
     })
-}
-
-/// Start the optional update check (`tls` builds only); a failure is reported and the speaker carries on.
-#[cfg(feature = "tls")]
-pub fn start_updates(r: &Resolved, live: &serde_json::Map<String, serde_json::Value>, core: &Core) {
-    match crate::update::UpdateConfig::new(
-        r.updates.url.as_deref(),
-        r.updates.public_key.as_deref(),
-        core.env(),
-    ) {
-        Ok(cfg) => {
-            let on = live
-                .get("update_check")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
-            // After an install the updater asks for an orderly stop: flush the store writer, then exit (not `exit`
-            // alone, which would drop writes still queued on the writer thread).
-            let writer = core.writer();
-            let stop: crate::update::StopFn = std::sync::Arc::new(move |code| {
-                if let Some(w) = &writer {
-                    w.flush_blocking();
-                }
-                std::process::exit(code);
-            });
-            match crate::update::start(cfg, on, Some(r.data_dir.clone()), stop) {
-                Ok(u) => core.set_updater(u),
-                Err(e) => crate::diag::error(&format!("updates are not available: {e}")),
-            }
-        }
-        Err(e) => crate::diag::error(&format!("updates are not available: {e}")),
-    }
 }
 
 /// What every kind of satellite shares: the speech to text and text to speech clients (registered for the

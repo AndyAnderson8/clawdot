@@ -199,11 +199,6 @@
     "kind": "choice",
     "live": false
   },
-  "update_check": {
-    "group": "own",
-    "kind": "flag",
-    "live": true
-  },
   "voice": {
     "group": "speech",
     "kind": "text",

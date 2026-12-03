@@ -511,7 +511,6 @@ pub const FIELDS: &[Field] = &[
     )
     .in_group(Group::Agent),
     Field::live("notes", Check::Flag, Initial::Bool(false)),
-    Field::live("update_check", Check::Flag, Initial::Bool(true)),
     Field::live(
         "max_actions_per_day",
         count("Actions per day", 0, 100_000),
@@ -663,12 +662,14 @@ pub fn public_url_from_listen(listen: SocketAddr, machine: Option<&str>) -> (Str
 
 /// Settings that were removed. A file saved by an older version, or an export taken from one, may still hold one,
 /// and it is skipped quietly. (`board` was a choice of `auto` or `none` that nothing ever read; what a device is
-/// called and which parts it has now come from the `device` section of the configuration file.)
-pub const RETIRED: [&str; 4] = [
+/// called and which parts it has now come from the `device` section of the configuration file. `update_check`
+/// switched the in-portal updater, which was removed: the device is updated over SSH.)
+pub const RETIRED: [&str; 5] = [
     "max_requests_per_day",
     "board",
     "llm_fallback_model",
     "summary_model",
+    "update_check",
 ];
 
 /// Whether `n` can be the name of an environment variable (letters, digits and underscores, not starting

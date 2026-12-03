@@ -10,7 +10,7 @@
 //! * [`ui`], [`settings`], [`admin`] and [`secrets`]: the portal's API, layered settings, the administrator, stored keys.
 //! * [`satellite`], [`voice`], [`speech`] and [`vad`]: the satellite server and the voice dialog; the optional `realtime`, `esphome` and `hive` modules.
 //! * [`sched`]: timers, alarms and reminders. [`audit`]: the record of every action and the daily caps.
-//! * [`store`]: atomic, versioned JSON persistence. `update`: signed updates.
+//! * [`store`]: atomic, versioned JSON persistence.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod admin;
@@ -75,8 +75,6 @@ pub mod store;
 pub mod transport;
 pub mod turns;
 pub mod ui;
-#[cfg(feature = "tls")]
-pub mod update;
 pub mod usage;
 pub mod vad;
 pub mod voice;
