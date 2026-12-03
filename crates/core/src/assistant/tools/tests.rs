@@ -176,6 +176,65 @@ fn alarm_and_reminder_tools_work_and_validate() {
     );
 }
 
+// REQ-TMR-001: alarms and reminders can be listed and cancelled one at a time, not only all at once.
+#[test]
+fn alarms_and_reminders_are_listed_and_cancelled_one_at_a_time() {
+    let (mut a, _, _) = setup(false);
+    assert_eq!(
+        call(&mut a, "list_alarms", json!({})).unwrap(),
+        "No alarms or reminders are set."
+    );
+    call(&mut a, "set_alarm", json!({"hour": 6, "minute": 30})).unwrap();
+    call(
+        &mut a,
+        "set_alarm",
+        json!({"hour": 7, "minute": 0, "days": ["weekdays"], "label": "work"}),
+    )
+    .unwrap();
+    call(
+        &mut a,
+        "set_reminder_at",
+        json!({"text": "dinner", "hour": 17, "minute": 0}),
+    )
+    .unwrap();
+    let listed = call(&mut a, "list_alarms", json!({})).unwrap();
+    assert_eq!(
+        listed,
+        "reminder \"dinner\" at 5 PM today; alarm at 6:30 AM tomorrow; alarm \"work\" at 7 AM, on weekdays (next 7 AM on Monday)"
+    );
+    // One alarm by its time; the other stays.
+    assert_eq!(
+        call(&mut a, "cancel_alarms", json!({"hour": 6, "minute": 30})).unwrap(),
+        "Cancelled 1 alarm(s)."
+    );
+    assert!(
+        !call(&mut a, "list_alarms", json!({}))
+            .unwrap()
+            .contains("6:30")
+    );
+    assert_eq!(
+        call(&mut a, "cancel_alarms", json!({"hour": 9, "minute": 0})).unwrap(),
+        "No alarm matches that, so nothing was cancelled."
+    );
+    assert!(call(&mut a, "cancel_alarms", json!({"hour": 99, "minute": 0})).is_err());
+    assert_eq!(
+        call(&mut a, "cancel_alarms", json!({"label": "WORK"})).unwrap(),
+        "Cancelled 1 alarm(s)."
+    );
+    assert_eq!(
+        call(&mut a, "cancel_reminders", json!({"text": "lunch"})).unwrap(),
+        "No reminder matches that, so nothing was cancelled."
+    );
+    assert_eq!(
+        call(&mut a, "cancel_reminders", json!({})).unwrap(),
+        "Cancelled 1 reminder(s)."
+    );
+    assert_eq!(
+        call(&mut a, "list_alarms", json!({})).unwrap(),
+        "No alarms or reminders are set."
+    );
+}
+
 #[test]
 fn day_names_parse_to_masks() {
     let m = |v: Value| day_mask(v.as_array().unwrap());
@@ -563,7 +622,7 @@ fn every_built_in_tool_declares_a_tier_and_only_instruct_replies_are_costly() {
         let t = a.risk(&s.name, &Value::Null).tier;
         let expect_read_only = matches!(
             s.name.as_str(),
-            "current_time" | "list_timers" | "inbox_status" | "inbox_details"
+            "current_time" | "list_timers" | "list_alarms" | "inbox_status" | "inbox_details"
         );
         assert_eq!(t == Tier::ReadOnly, expect_read_only, "{}", s.name);
         assert!(t <= Tier::Reversible, "{} is {t:?}", s.name);
@@ -646,9 +705,10 @@ fn music_tools_exist_only_with_stations_and_queue_effects() {
 #[test]
 fn the_tier_and_trust_of_every_builtin_are_pinned() {
     use Tier::{Costly, ReadOnly, Reversible};
-    let pinned: [(&str, Value, Tier, bool); 19] = [
+    let pinned: [(&str, Value, Tier, bool); 21] = [
         ("current_time", json!({}), ReadOnly, false),
         ("list_timers", json!({}), ReadOnly, false),
+        ("list_alarms", json!({}), ReadOnly, false),
         ("inbox_status", json!({}), ReadOnly, true),
         ("inbox_details", json!({}), ReadOnly, true),
         ("stopwatch", json!({"action": "read"}), ReadOnly, false),
@@ -658,6 +718,7 @@ fn the_tier_and_trust_of_every_builtin_are_pinned() {
         ("cancel_timers", json!({}), Reversible, false),
         ("set_alarm", json!({}), Reversible, false),
         ("cancel_alarms", json!({}), Reversible, false),
+        ("cancel_reminders", json!({}), Reversible, false),
         ("set_reminder", json!({}), Reversible, false),
         ("set_reminder_at", json!({}), Reversible, false),
         ("play_music", json!({}), Reversible, false),

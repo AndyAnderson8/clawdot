@@ -148,8 +148,23 @@ async fn the_model_sees_the_last_ten_actions_and_they_expire_with_the_conversati
         "look a lot",
     )
     .await;
-    let sys = system_of(b.requests().last().unwrap());
-    assert!(sys.contains("Recent actions in this conversation"), "{sys}");
+    // The system prompt stays as it was for the rest of a turn; the list shows on the next turn.
+    assert!(!system_of(b.requests().last().unwrap()).contains("#12 look"));
+    let next = Script::new(vec![text("fine")]);
+    lturn(
+        &TurnCtl::default(),
+        &next,
+        &mut h,
+        &mut c,
+        &config,
+        "and now?",
+    )
+    .await;
+    let sys = system_of(next.requests().first().unwrap());
+    assert!(
+        sys.contains("The tool calls made so far in this conversation"),
+        "{sys}"
+    );
     assert_eq!(sys.matches("] {} -> ran").count(), 10, "{sys}");
     assert!(sys.contains("#12 look") && !sys.contains("#2 look"));
     // After the idle time the list is gone.

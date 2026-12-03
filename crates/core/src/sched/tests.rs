@@ -540,3 +540,58 @@ fn a_saved_scheduler_from_before_the_stopwatch_still_loads_and_the_stopwatch_is_
         .unwrap();
     assert!(full.stopwatch_start(&StepClock::at(1_800_000_000)).is_ok());
 }
+
+// REQ-TMR-005: after a change of time zone, alarms and reminders set for a local time stay at that local time in
+// the new zone; a one-shot alarm whose time has passed there rings at its next occurrence, a reminder whose time
+// has passed comes due at once, and a countdown does not move. Changing to the same zone moves nothing.
+#[test]
+fn a_change_of_time_zone_keeps_local_times_and_leaves_countdowns_alone() {
+    fn at(s: &Scheduler, id: u64) -> Ts {
+        let clock = StepClock::at(utc(2026, 11, 7, 6, 30));
+        s.list(&clock)
+            .into_iter()
+            .find(|i| i.id == id)
+            .unwrap()
+            .due_wall(&clock)
+    }
+    let utc_zone = utc0();
+    let west = FixedOffset(-6 * 3600);
+    // Saturday 2026-11-07 06:30 UTC, which is 00:30 on the same day at UTC-6.
+    let now = utc(2026, 11, 7, 6, 30);
+    let clock = StepClock::at(now);
+    let mut s = Scheduler::new(8);
+    let daily = s
+        .set_alarm(now, &utc_zone, 7, 0, Some(days::ALL), "work")
+        .unwrap();
+    let once = s.set_alarm(now, &utc_zone, 7, 0, None, "once").unwrap();
+    let early = s.set_alarm(now, &utc_zone, 6, 45, None, "early").unwrap();
+    let reminder = s
+        .set_reminder(now, utc(2026, 11, 7, 20, 0), "call")
+        .unwrap();
+    let gone = s
+        .set_reminder(now, utc(2026, 11, 7, 6, 50), "soon")
+        .unwrap();
+    let timer = s.set_timer(&clock, 600, "tea").unwrap();
+    assert_eq!(s.rezone(&clock, &utc_zone, &utc_zone), 0, "same zone");
+    s.rezone(&clock, &utc_zone, &west);
+    // 07:00 at UTC-6 is 13:00 UTC, still today.
+    assert_eq!(at(&s, daily), utc(2026, 11, 7, 13, 0));
+    assert_eq!(at(&s, once), utc(2026, 11, 7, 13, 0));
+    // 06:45 at UTC-6 today is 12:45 UTC: still ahead, so it keeps its date.
+    assert_eq!(at(&s, early), utc(2026, 11, 7, 12, 45));
+    assert_eq!(at(&s, reminder), utc(2026, 11, 8, 2, 0));
+    assert_eq!(at(&s, gone), utc(2026, 11, 7, 12, 50));
+    assert_eq!(at(&s, timer), now + 600, "a countdown does not move");
+    // Over to UTC+6, where it is 12:30: 07:00 and 06:45 there today are past, so the one-shot alarms take the next
+    // occurrence (tomorrow), and the reminder at 06:50 local comes due at once.
+    let east = FixedOffset(6 * 3600);
+    s.rezone(&clock, &west, &east);
+    assert_eq!(at(&s, once), utc(2026, 11, 8, 1, 0));
+    assert_eq!(at(&s, daily), utc(2026, 11, 8, 1, 0));
+    assert_eq!(at(&s, early), utc(2026, 11, 8, 0, 45));
+    assert_eq!(at(&s, gone), now, "due at once");
+    assert_eq!(at(&s, timer), now + 600);
+    let due = s.take_due(&clock, &east);
+    assert_eq!(due.len(), 1);
+    assert!(due[0].id == gone && !due[0].missed);
+}

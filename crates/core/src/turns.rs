@@ -54,8 +54,11 @@ pub struct Reply {
     pub say: String,
     /// What the satellite should do besides speaking.
     pub effects: Vec<Effect>,
-    /// The reply ends with a question, so the follow-up window should be longer (REQ-AST-021).
+    /// The reply waits for the user's answer, so the follow-up window opens after it (REQ-VOI-007).
     pub expects_reply: bool,
+    /// The reply is a question asked with `ask_user` or a held action, so the window is the longer one
+    /// (REQ-AST-021).
+    pub long_wait: bool,
 }
 
 /// Where a reply goes.
@@ -76,6 +79,7 @@ impl Origin {
                     say: reply.say,
                     effects: reply.effects,
                     expects_reply: reply.expects_reply,
+                    long_wait: reply.long_wait,
                 });
                 None
             }
@@ -368,6 +372,7 @@ where
             say,
             effects: link.take_effects(),
             expects_reply: r.expects_reply,
+            long_wait: matches!(r.end, TurnEnd::Asked) || r.pending,
         },
         origin,
         failed,

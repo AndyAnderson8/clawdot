@@ -300,6 +300,7 @@ mod tests {
             rel: None,
             state: crate::inbox::event::EventState::Announced,
             spoken_seq: 0,
+            revision: 0,
         }
     }
 

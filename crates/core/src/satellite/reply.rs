@@ -20,7 +20,7 @@
 use super::playback::{Audio, duck, finish_speech, send_chunks};
 use super::state::{Env, Pending, SessionState};
 use super::wire::send;
-use crate::voice::Synthesizer;
+use crate::voice::{Synthesizer, Wait};
 use clawdot_protocol::message::{AudioFormat, Indicator, Message};
 use std::collections::VecDeque;
 use std::future::Future;
@@ -40,8 +40,8 @@ pub(super) struct Reply {
     making: Option<Making>,
     /// `audio-start` has been sent: the reply is on the speaker.
     pub(super) started: bool,
-    /// The reply ends with a question, so the follow-up window after it is longer (REQ-AST-021).
-    asked: bool,
+    /// The reply waits for the user's answer: the follow-up window opens after it, for this long (REQ-VOI-007).
+    asked: Option<Wait>,
     /// When the speaker will have played everything sent so far, estimated from the audio's length.
     plays_until: Instant,
     /// The earliest time the next sentence may be asked for.
@@ -49,7 +49,7 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-    pub(super) fn new(sentences: Vec<String>, asked: bool) -> Self {
+    pub(super) fn new(sentences: Vec<String>, asked: Option<Wait>) -> Self {
         let now = Instant::now();
         Self {
             sentences: sentences.into(),
@@ -150,8 +150,8 @@ where
         if !audio.is_empty() {
             if !r.started {
                 r.started = true;
-                if r.asked {
-                    st.dialog.expect_answer();
+                if let Some(wait) = r.asked {
+                    st.dialog.expect_answer(wait);
                 }
                 self.note_follow_up(&st.dialog);
                 if st.dialog.is_interrupting() {

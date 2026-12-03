@@ -133,6 +133,9 @@ pub struct HttpBackend {
     /// Set once the server has refused `stream_options`; later requests leave the field out, so a server
     /// that is strict about unknown fields costs one failed request, not one per turn.
     plain_stream: AtomicBool,
+    /// The server is Anthropic's, spoken to with its own Messages API ([`crate::anthropic`]) rather than its
+    /// OpenAI-compatible address, so the model's thinking survives the rounds of a turn.
+    native: bool,
 }
 
 /// Whether a provider's error reads as a refusal of the `stream_options` field: it names the field, or it is
@@ -175,10 +178,11 @@ impl HttpBackend {
         }
         Ok(Self {
             connector: Connector::new()?,
-            endpoint,
             api_key: api_key.to_owned(),
             deadline,
             plain_stream: AtomicBool::new(false),
+            native: crate::anthropic::is_anthropic_host(&endpoint.host),
+            endpoint,
         })
     }
 
@@ -196,6 +200,7 @@ impl HttpBackend {
         // again without it, once, and remembered; its replies then carry no usage and the spend cap
         // prices them from sizes instead (REQ-AST-011). A failed request is not billed.
         if let Err(LlmError::Provider(m)) = &first
+            && !self.native
             && !self.plain_stream.load(Ordering::Relaxed)
             && refuses_usage_option(m)
         {
@@ -215,21 +220,31 @@ impl HttpBackend {
         req: &ChatRequest,
         on_text: &mut (dyn FnMut(&str) + Send),
     ) -> Result<Completion, LlmError> {
-        match timeout(self.deadline, self.exchange(req, on_text)).await {
+        let began = AtomicBool::new(false);
+        match timeout(self.deadline, self.exchange(req, on_text, &began)).await {
             // The provider's words are shown to the person: never with the key in them.
             Ok(Err(LlmError::Provider(m))) => {
                 Err(LlmError::Provider(scrub(&m, &self.api_key, MAX_SHOWN)))
             }
             Ok(r) => r,
-            Err(_) => Err(LlmError::Transport(format!(
-                "no complete response within {} s",
-                self.deadline.as_secs()
-            ))),
+            Err(_) => {
+                let why = format!("no complete response within {} s", self.deadline.as_secs());
+                // Cut off after the provider had begun to answer: the prompt, and what was streamed, may be billed,
+                // so the spend cap counts it (REQ-AST-011). Before that, nothing was taken.
+                Err(if began.load(Ordering::Relaxed) {
+                    LlmError::Interrupted(why)
+                } else {
+                    LlmError::Transport(why)
+                })
+            }
         }
     }
 
     /// The POST for one chat request: the body, headers and, when set, the bearer key.
     fn build_request(&self, req: &ChatRequest) -> Result<Request<Full<Bytes>>, LlmError> {
+        if self.native {
+            return self.build_native_request(req);
+        }
         let mut json = req.to_json(true);
         if self.plain_stream.load(Ordering::Relaxed)
             && let Some(o) = json.as_object_mut()
@@ -254,10 +269,43 @@ impl HttpBackend {
             .map_err(|e| LlmError::Malformed(e.to_string()))
     }
 
+    /// Speak Anthropic's Messages API whatever the host, for tests against a local fake server.
+    #[cfg(test)]
+    fn native(mut self) -> Self {
+        self.native = true;
+        self
+    }
+
+    /// The POST for one request to Anthropic's Messages API: its own path, key header, version and betas.
+    fn build_native_request(&self, req: &ChatRequest) -> Result<Request<Full<Bytes>>, LlmError> {
+        let body = serde_json::to_vec(&crate::anthropic::request_body(req))
+            .map_err(|e| LlmError::Malformed(e.to_string()))?;
+        let mut builder = self
+            .endpoint
+            .request_builder(
+                Method::POST,
+                &format!("{}/messages", self.endpoint.base),
+                "clawdot",
+            )
+            .header(CONTENT_TYPE, "application/json")
+            .header("accept", "text/event-stream, application/json")
+            .header("anthropic-version", crate::anthropic::API_VERSION);
+        if let Some(b) = crate::anthropic::betas(&req.model) {
+            builder = builder.header("anthropic-beta", b);
+        }
+        if !self.api_key.is_empty() {
+            builder = builder.header("x-api-key", self.api_key.as_str());
+        }
+        builder
+            .body(Full::new(Bytes::from(body)))
+            .map_err(|e| LlmError::Malformed(e.to_string()))
+    }
+
     async fn exchange(
         &self,
         req: &ChatRequest,
         on_text: &mut (dyn FnMut(&str) + Send),
+        began: &AtomicBool,
     ) -> Result<Completion, LlmError> {
         let request = self.build_request(req)?;
         let response = self
@@ -276,6 +324,12 @@ impl HttpBackend {
 
         if !status.is_success() {
             return Err(read_error(body, status).await);
+        }
+        began.store(true, Ordering::Relaxed);
+        if self.native {
+            return read_native(body, streaming, on_text)
+                .await
+                .map_err(after_answer_began);
         }
         if !streaming {
             return read_whole(body, on_text).await.map_err(after_answer_began);
@@ -368,6 +422,53 @@ async fn read_stream(
         }
     }
     acc.check_whole(done)?;
+    Ok(acc.finish())
+}
+
+/// A reply from Anthropic's Messages API, streamed or whole.
+async fn read_native(
+    mut body: hyper::body::Incoming,
+    streaming: bool,
+    on_text: &mut (dyn FnMut(&str) + Send),
+) -> Result<Completion, LlmError> {
+    use crate::anthropic::{Accumulator, Event, parse_message};
+    let mut all: Vec<u8> = Vec::new();
+    let mut acc = Accumulator::default();
+    let mut done = false;
+    while !done {
+        let Some(frame) = body.frame().await else {
+            break;
+        };
+        let frame = frame.map_err(|e| LlmError::Transport(format!("read: {e}")))?;
+        let Some(data) = frame.data_ref() else {
+            continue;
+        };
+        all.extend_from_slice(data);
+        if all.len() > MAX_BODY {
+            return Err(LlmError::Malformed("response too large".into()));
+        }
+        if !streaming {
+            continue;
+        }
+        while let Some(pos) = all.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = all.drain(..=pos).collect();
+            let line = String::from_utf8_lossy(&line);
+            for ev in acc.feed_line(line.trim_end_matches(['\n', '\r']))? {
+                match ev {
+                    Event::Text(t) => on_text(&t),
+                    Event::Done => done = true,
+                }
+            }
+        }
+    }
+    if !streaming {
+        let completion = parse_message(&String::from_utf8_lossy(&all))?;
+        if !completion.text.is_empty() {
+            on_text(&completion.text);
+        }
+        return Ok(completion);
+    }
+    acc.check_whole()?;
     Ok(acc.finish())
 }
 
@@ -604,6 +705,70 @@ mod tests {
             String::from_utf8_lossy(&seen).into_owned()
         });
         (port, handle)
+    }
+
+    // REQ-AST-011: a stream the deadline cuts off after the provider began to answer may be billed, so it is not
+    // counted as a free failure.
+    #[tokio::test]
+    async fn a_stream_cut_by_the_deadline_counts_as_maybe_billed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0_u8; 8192];
+            let _ = s.read(&mut buf).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let b = HttpBackend::new(
+            &format!("http://127.0.0.1:{port}/v1"),
+            "",
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let e = b.complete(&request()).await.unwrap_err();
+        assert!(e.may_be_billed(), "{e:?}");
+        // No answer at all within the deadline costs nothing.
+        let (port, _h) = fake_server(SSE, true).await;
+        let b = HttpBackend::new(
+            &format!("http://127.0.0.1:{port}/v1"),
+            "",
+            Duration::from_secs(1),
+        )
+        .unwrap();
+        let e = b.complete(&request()).await.unwrap_err();
+        assert!(!e.may_be_billed(), "{e:?}");
+    }
+
+    const ANTHROPIC_SSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":9,\"output_tokens\":1}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello.\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
+
+    // REQ-AST-001: Anthropic is asked at /messages with its own key header, version and betas, and its stream is read.
+    #[tokio::test]
+    async fn anthropic_is_spoken_to_natively() {
+        let (port, seen) = fake_server(ANTHROPIC_SSE, false).await;
+        let b = HttpBackend::new(
+            &format!("http://127.0.0.1:{port}/v1"),
+            "sk-ant-test",
+            Duration::from_secs(5),
+        )
+        .unwrap()
+        .native();
+        let mut req = request();
+        req.model = "claude-opus-5-5".into();
+        let mut heard = String::new();
+        let c = b.stream(&req, |t| heard.push_str(t)).await.unwrap();
+        assert_eq!((c.text.as_str(), heard.as_str()), ("Hello.", "Hello."));
+        assert_eq!(c.blocks.unwrap()[0]["signature"], "sig");
+        assert_eq!(c.usage.unwrap().completion_tokens, 3);
+        let head = seen.await.unwrap().to_ascii_lowercase();
+        assert!(head.starts_with("post /v1/messages "), "{head}");
+        assert!(head.contains("x-api-key: sk-ant-test"), "{head}");
+        assert!(!head.contains("authorization:"), "{head}");
+        assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
+        assert!(head.contains("anthropic-beta: thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01"), "{head}");
+        assert!(head.contains("\"block_binding\""), "{head}");
     }
 
     const SSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: PROCESSING\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"cost\":0.001}}\n\ndata: [DONE]\n\n";

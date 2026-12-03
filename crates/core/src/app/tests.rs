@@ -856,3 +856,29 @@ fn a_forward_step_of_the_wall_clock_does_not_refill_the_failed_attempt_budget() 
         "real time refills it"
     );
 }
+
+// REQ-INB-014: an event that more text is merged into while it is being announced is not marked as heard; it is
+// announced again with the merged text. One that did not change is marked as usual.
+#[test]
+fn text_merged_while_an_event_is_announced_is_announced_again() {
+    let (c, clock) = core();
+    let (_, token) = c.create_endpoint("claude-code", "claude-code").unwrap();
+    c.ingest_hook("claude-code", &token, LOCALHOST_PEER, STOP.as_bytes())
+        .unwrap();
+    let first = c.next_announcement(true, 600).unwrap();
+    clock.0.fetch_add(5, Ordering::Relaxed);
+    const STOP2: &str = r#"{"session_id":"s1","cwd":"/home/a/clawdot","hook_event_name":"Stop","last_assistant_message":"Second turn: deploy failed."}"#;
+    let out = c
+        .ingest_hook("claude-code", &token, LOCALHOST_PEER, STOP2.as_bytes())
+        .unwrap();
+    assert_eq!(out, HookOutcome::Coalesced(first.event.id));
+    c.mark_spoken(&first.event);
+    let again = c
+        .next_announcement(true, 600)
+        .expect("the merged text is still to be said");
+    assert_eq!(again.event.id, first.event.id);
+    assert!(again.event.text.contains("deploy failed"));
+    c.mark_spoken(&again.event);
+    assert!(c.next_announcement(true, 600).is_none());
+    assert_eq!(c.events()[0].state, EventState::Announced);
+}

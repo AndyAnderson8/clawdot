@@ -54,6 +54,7 @@ fn to_completion(r: &Reply, next_id: &mut usize) -> Result<Completion, LlmError>
             completion_tokens: 0,
             cost_usd: Some(c),
         }),
+        blocks: None,
     })
 }
 

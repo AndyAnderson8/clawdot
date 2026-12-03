@@ -417,6 +417,7 @@ impl Brain {
             say: out.say,
             effects: out.effects,
             expects_reply: false,
+            long_wait: false,
         })
     }
 

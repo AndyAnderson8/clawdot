@@ -70,9 +70,10 @@ impl<H: ToolHost> Turn<'_, H> {
             return Some(self.stopped(Stop::Deadline));
         }
         if let Err(limit) = self.usage.check(self.day) {
-            self.result.speech = limit.to_string();
+            // Ended like any other turn, with the words said as the reply, so the history keeps its bound and
+            // holds no run of unanswered requests (REQ-AST-007).
             self.result.end = TurnEnd::Limit(limit);
-            return Some(take(&mut self.result));
+            return Some(self.finish(&limit.to_string()));
         }
         None
     }
@@ -90,10 +91,12 @@ impl<H: ToolHost> Turn<'_, H> {
             return Some(self.finish_on_words(&completion));
         }
         self.conv.unique_call_ids(&mut completion.tool_calls);
-        self.conv.history.push(Message::assistant_calls(
-            completion.text.clone(),
-            completion.tool_calls.clone(),
-        ));
+        // The provider's own blocks (Anthropic's thinking) go with the reply, so the next round of this turn can send
+        // them back ([`crate::anthropic`]).
+        self.conv.history.push(Message {
+            blocks: completion.blocks.take(),
+            ..Message::assistant_calls(completion.text.clone(), completion.tool_calls.clone())
+        });
         let spaced = self
             .st
             .last_spoke
@@ -114,9 +117,22 @@ impl<H: ToolHost> Turn<'_, H> {
         tools: &[ToolSpec],
     ) -> Result<Completion, TurnResult> {
         let day = self.day;
-        let req = self
+        let mut req = self
             .conv
             .request(&self.cfg.model, tools.to_vec(), self.cfg.max_tokens);
+        // The system prompt stays as it was on the turn's first round. Its recent-actions list grows as the calls of
+        // this turn run, but the model already has their results; a prompt that changed between rounds would make
+        // Anthropic drop the thinking that led to the calls, and would restart every provider's prompt cache.
+        if let Some(first) = req
+            .messages
+            .first_mut()
+            .filter(|m| m.role == crate::llm::Role::System)
+        {
+            match &self.st.system {
+                Some(fixed) => first.content.clone_from(fixed),
+                None => self.st.system = Some(first.content.clone()),
+            }
+        }
         self.result.model_requests += 1;
         // A model request in flight is abandoned if the user says stop.
         let outcome = tokio::select! {
@@ -135,9 +151,8 @@ impl<H: ToolHost> Turn<'_, H> {
             Some(Err(e)) => {
                 // An answer that was cut off after it began may have been billed (REQ-AST-011).
                 self.usage.record_failed(day, &req, &e);
-                self.result.speech = "Sorry, I couldn't reach the language model.".to_owned();
                 self.result.end = TurnEnd::Failed(e);
-                Err(take(&mut self.result))
+                Err(self.finish("Sorry, I couldn't reach the language model."))
             }
         }
     }

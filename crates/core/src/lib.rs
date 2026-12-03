@@ -15,6 +15,7 @@
 
 pub mod admin;
 mod announce_api;
+pub mod anthropic;
 pub mod apiclient;
 pub mod app;
 pub mod app_loop;

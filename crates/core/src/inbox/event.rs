@@ -168,6 +168,11 @@ pub struct Event {
     /// spoken reply goes to the event spoken last, which is not always the one that arrived last.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub spoken_seq: u64,
+    /// How many times newer text was merged into it while it waited to be spoken (REQ-INB-014). A speaker that
+    /// took a copy to announce marks it spoken only if this is unchanged, so text merged in while the copy was
+    /// being summarised and said is announced in its turn. Not part of the file.
+    #[serde(skip)]
+    pub revision: u64,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
