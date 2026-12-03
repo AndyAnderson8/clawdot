@@ -241,6 +241,33 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for List<T> {
     }
 }
 
+/// The first `N` elements of an array; the rest are read past without being kept. Not an array: an error.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Capped<T, const N: usize>(pub Vec<T>);
+
+impl<'de, T: Deserialize<'de>, const N: usize> Deserialize<'de> for Capped<T, N> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V<T, const N: usize>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>, const N: usize> Visitor<'de> for V<T, N> {
+            type Value = Capped<T, N>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Capped<T, N>, A::Error> {
+                let mut out = Vec::new();
+                while out.len() < N {
+                    match seq.next_element::<T>()? {
+                        Some(t) => out.push(t),
+                        None => return Ok(Capped(out)),
+                    }
+                }
+                drain_seq(seq).map(|()| Capped(out))
+            }
+        }
+        d.deserialize_seq(V::<T, N>(PhantomData))
+    }
+}
+
 /// One entry of a list of names: a string, or an object whose `id`, `name`, `voice_id` or `voice` (the first that
 /// is a string) is the name.
 #[derive(Debug, Default)]
@@ -386,6 +413,16 @@ mod tests {
         let nulls: Sample =
             serde_json::from_str(r#"{"s":null,"f":null,"n":null,"l":null}"#).unwrap();
         assert!(nulls.s.0.is_none() && nulls.l.0.is_none());
+    }
+
+    // REQ-NFR-116: a capped list keeps its first elements and reads past the rest.
+    #[test]
+    fn a_capped_list_keeps_only_its_first_elements() {
+        let c: Capped<u8, 2> = serde_json::from_str("[1, 2, 3, {\"a\": [4]}]").unwrap();
+        assert_eq!(c.0, [1, 2]);
+        let short: Capped<u8, 2> = serde_json::from_str("[1]").unwrap();
+        assert_eq!(short.0, [1]);
+        assert!(serde_json::from_str::<Capped<u8, 2>>("{}").is_err());
     }
 
     // REQ-NFR-116: names come from a plain array or the first array among voices, data and models.

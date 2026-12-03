@@ -20,6 +20,40 @@ pub(super) const MAX_SKILL_BODY: usize = 64 * 1024;
 /// A folder of skills sent as files to import.
 pub(super) const MAX_SKILL_IMPORT_BODY: usize = 384 * 1024;
 
+/// Requests with a body cap of 16 KiB or more read and parse their bodies at most this many at a time (REQ-NFR-117),
+/// so the memory they take at once is bounded by this and the caps, not by how many connections are open.
+pub(super) const MAX_LARGE_BODIES: usize = 2;
+/// How long such a request waits for its turn before it is refused as busy.
+const LARGE_BODY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+static LARGE_BODIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_LARGE_BODIES);
+
+/// Wait for a turn to read a large body; the turn ends when the permit is dropped. `Err` is the reply to send when
+/// the device stays busy (503, try again).
+#[allow(clippy::result_large_err)] // the error is the reply itself, sent at once
+pub(super) async fn large_body_turn() -> Result<tokio::sync::SemaphorePermit<'static>, Resp> {
+    wait_turn(&LARGE_BODIES, LARGE_BODY_WAIT).await
+}
+
+/// A turn of `turns`, waiting at most `wait` for it.
+#[allow(clippy::result_large_err)] // the error is the reply itself, sent at once
+pub(super) async fn wait_turn(
+    turns: &tokio::sync::Semaphore,
+    wait: std::time::Duration,
+) -> Result<tokio::sync::SemaphorePermit<'_>, Resp> {
+    match tokio::time::timeout(wait, turns.acquire()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        _ => {
+            let mut r = error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The device is busy with other large requests. Try again in a moment.",
+            );
+            r.headers_mut()
+                .insert(hyper::header::RETRY_AFTER, HeaderValue::from_static("2"));
+            Err(r)
+        }
+    }
+}
+
 pub(super) fn reply(status: StatusCode, content_type: &'static str, body: String) -> Resp {
     let mut r = Response::new(Full::new(Bytes::from(body)).boxed());
     *r.status_mut() = status;
@@ -127,17 +161,6 @@ pub(super) async fn json_or_reply<T: serde::de::DeserializeOwned>(
     body: Incoming,
 ) -> Result<T, Resp> {
     read_json(body).await.map_err(|(s, m)| error(s, m))
-}
-
-/// [`read_json_limit`] with the failure already turned into the reply to send.
-#[allow(clippy::result_large_err)] // the error is the reply itself, sent at once
-pub(super) async fn json_limit_or_reply<T: serde::de::DeserializeOwned>(
-    body: Incoming,
-    max: usize,
-) -> Result<T, Resp> {
-    read_json_limit(body, max)
-        .await
-        .map_err(|(s, m)| error(s, m))
 }
 
 /// Run a change to tools, connections or skills in the main loop (see [`Core::portal_call`]); the answer is the

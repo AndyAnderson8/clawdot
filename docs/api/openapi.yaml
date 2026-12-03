@@ -1701,7 +1701,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unavailable:
-      description: Not available now (the assistant is busy or not running, or the feature is off); the message says why.
+      description: >-
+        Not available now (the assistant is busy or not running, or the feature is off); the message says why. On the
+        routes that take bodies of 16 KiB or more (settings, tools, skills), also when two such bodies are already
+        being read and no turn came within 10 s (REQ-NFR-117); that answer carries `Retry-After`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

@@ -65,6 +65,7 @@ use self::tools::{
 use self::update::{update_apply, update_check, update_status};
 
 mod auth;
+mod bodies;
 mod common;
 mod endpoints;
 mod models;
