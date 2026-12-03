@@ -108,6 +108,10 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     /// Which call this answers (tool messages only).
     pub tool_call_id: Option<String>,
+    /// The provider's own content blocks for this assistant reply, when it has a native form (Anthropic: the
+    /// `thinking` blocks that must go back unchanged while the turn's tool calls are answered). `None` for every
+    /// message the host wrote and for OpenAI-style providers, which never read it.
+    pub blocks: Option<Vec<Value>>,
 }
 
 impl Message {
@@ -117,6 +121,7 @@ impl Message {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            blocks: None,
         }
     }
     /// A system message.
@@ -293,6 +298,8 @@ pub struct Completion {
     pub finish_reason: Option<String>,
     /// Accounting, if reported.
     pub usage: Option<Usage>,
+    /// The provider's own content blocks, in order, when it has a native form ([`Message::blocks`]).
+    pub blocks: Option<Vec<Value>>,
 }
 
 impl Completion {
@@ -430,6 +437,7 @@ pub fn parse_completion(body: &str) -> Result<Completion, LlmError> {
             .and_then(Value::as_str)
             .map(str::to_owned),
         usage: parse_usage(&v),
+        blocks: None,
     })
 }
 
@@ -605,6 +613,7 @@ impl StreamAccumulator {
             tool_calls,
             finish_reason: self.finish_reason,
             usage: self.usage,
+            blocks: None,
         }
     }
 }
