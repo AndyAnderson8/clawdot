@@ -7,6 +7,7 @@
 //! in the configuration. A build with no key never installs anything by itself; it only says a new version exists.
 //! The old program is kept as `<name>.prev` so a bad update can be put back.
 
+use crate::leanjson::{Flag, List, Num, OrSkip, Str};
 use crate::transport::{Connector, Endpoint};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::Method;
@@ -112,49 +113,43 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
 /// # Errors
 /// A plain description of what is wrong with it.
 pub fn parse_release(body: &str) -> Result<Release, String> {
-    let v: Value = serde_json::from_str(body).map_err(|_| "the release list is not readable")?;
-    if v["draft"].as_bool() == Some(true) || v["prerelease"].as_bool() == Some(true) {
+    // Typed, so the parts of the listing that are not read (uploaders, reactions, ...) are skipped as they are
+    // read instead of becoming a `Value` tree (REQ-NFR-116).
+    let v: FeedRelease = serde_json::from_str::<OrSkip<FeedRelease>>(body)
+        .map_err(|_| "the release list is not readable")?
+        .0
+        .unwrap_or_default();
+    if v.draft.0 || v.prerelease.0 {
         return Err("the newest release is a draft or a pre-release".into());
     }
-    let version = v["tag_name"]
-        .as_str()
+    let version = v
+        .tag_name
+        .0
+        .as_deref()
         .map(|t| t.trim().trim_start_matches(['v', 'V']).to_owned())
         .filter(|t| parse_version(t).is_some())
         .ok_or("the release has no version number")?;
-    let page = v["html_url"]
-        .as_str()
+    let page = Some(v.html_url.as_str())
         .filter(|u| url_ok(u))
         .unwrap_or("")
         .to_owned();
-    let notes: String = v["body"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(4000)
-        .collect();
-    let published = v["published_at"]
-        .as_str()
-        .unwrap_or("")
-        .chars()
-        .take(40)
-        .collect();
-    let assets = v["assets"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| {
-                    let url = x["browser_download_url"].as_str()?;
-                    let name = x["name"].as_str()?;
-                    (url_ok(url) && !name.is_empty() && name.len() < 120).then(|| Asset {
-                        name: name.to_owned(),
-                        url: url.to_owned(),
-                        size: x["size"].as_u64().unwrap_or(0),
-                    })
-                })
-                .collect()
+    let notes: String = v.body.as_str().trim().chars().take(4000).collect();
+    let published = v.published_at.as_str().chars().take(40).collect();
+    let assets = v
+        .assets
+        .items()
+        .iter()
+        .filter_map(|x| {
+            let x = x.0.as_ref()?;
+            let url = x.browser_download_url.0.as_deref()?;
+            let name = x.name.0.as_deref()?;
+            (url_ok(url) && !name.is_empty() && name.len() < 120).then(|| Asset {
+                name: name.to_owned(),
+                url: url.to_owned(),
+                size: x.size.0.unwrap_or(0),
+            })
         })
-        .unwrap_or_default();
+        .collect();
     Ok(Release {
         version,
         notes,
@@ -162,6 +157,27 @@ pub fn parse_release(body: &str) -> Result<Release, String> {
         published,
         assets,
     })
+}
+
+/// The fields of a GitHub-style release that are read.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct FeedRelease {
+    draft: Flag,
+    prerelease: Flag,
+    tag_name: Str,
+    html_url: Str,
+    body: Str,
+    published_at: Str,
+    assets: List<OrSkip<FeedAsset>>,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+struct FeedAsset {
+    browser_download_url: Str,
+    name: Str,
+    size: Num,
 }
 
 /// The architecture word in a release file name, from the compiler's name for the build target

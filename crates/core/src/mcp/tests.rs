@@ -587,8 +587,8 @@ async fn the_host_layer_routes_by_name() {
 fn replies_are_found_by_id_in_json_or_event_streams() {
     let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"a\":1}}\n\n";
     assert_eq!(
-        find_response("text/event-stream", sse, 9).unwrap(),
-        json!({"a": 1})
+        find_response("text/event-stream", sse, 9).unwrap().get(),
+        r#"{"a":1}"#
     );
     assert!(find_response("text/event-stream", sse, 5).is_err());
     let err = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"no such method"}}"#;
@@ -663,4 +663,39 @@ async fn a_changed_copy_shares_the_tools_it_did_not_touch() {
         .filter(|t| a.tools().iter().any(|o| Arc::ptr_eq(o, t)))
         .count();
     assert_eq!(shared, 3, "the first server's tools were copied");
+}
+
+// REQ-NFR-116: a reply is read for the message wanted, whatever else a batch or the result carries, and only the
+// fields the client uses are kept.
+#[test]
+fn replies_are_read_typed_from_batches_and_odd_shapes() {
+    let batch = r#"[7, {"id":1,"result":{}}, {"id":2,"result":{"tools":[{"name":"a","inputSchema":{"type":"object"},"junk":[{"x":0}]},"b",{"name":"c","inputSchema":null}]}}]"#;
+    let raw = find_response("application/json", batch, 2).unwrap();
+    let listed: ToolsListResult = read_result(&raw);
+    let tools: Vec<_> = listed
+        .tools
+        .items()
+        .iter()
+        .filter_map(|t| t.0.as_ref())
+        .collect();
+    assert_eq!(tools.len(), 2, "a string in the list is no tool");
+    assert_eq!(tools[0].name.as_str(), "a");
+    assert_eq!(
+        tools[1].input_schema.as_ref().unwrap().get(),
+        "null",
+        "an explicit null is kept"
+    );
+    let odd: CallResult = read_result(&RawValue::from_string("[1,2]".into()).unwrap());
+    assert!(odd.content.items().is_empty() && !odd.is_error.0);
+    let err = r#"{"id":4,"error":"plain text"}"#;
+    assert!(
+        find_response("application/json", err, 4)
+            .unwrap_err()
+            .contains("unknown error")
+    );
+    assert!(
+        find_response("application/json", "42", 4)
+            .unwrap_err()
+            .contains("no reply")
+    );
 }

@@ -610,3 +610,19 @@ fn start_removes_leftover_temporary_files_of_the_remembered_release() {
     r.updater.load();
     assert!(!new_name.exists() && !old_name.exists());
 }
+
+// REQ-NFR-116: the release listing is read into the fields used; everything else, however large, is skipped, and a
+// field of the wrong type reads as absent.
+#[test]
+fn a_release_listing_is_read_typed() {
+    let junk = vec![r#"{"a":0}"#; 2000].join(",");
+    let body = format!(
+        r#"{{"tag_name":"v9.1.0","draft":"no","body":7,"reactions":[{junk}],"assets":[{{"name":"clawdot-linux-armv7","browser_download_url":"https://example.com/x","size":"big","uploader":{{"login":"x"}}}},3]}}"#
+    );
+    let r = parse_release(&body).unwrap();
+    assert_eq!((r.version.as_str(), r.notes.as_str()), ("9.1.0", ""));
+    assert_eq!(r.assets.len(), 1);
+    assert_eq!(r.assets[0].size, 0);
+    assert!(parse_release("[1,2]").unwrap_err().contains("no version"));
+    assert!(parse_release(r#"{"tag_name":"v1.0.0","prerelease":true}"#).is_err());
+}
