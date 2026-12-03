@@ -38,8 +38,7 @@ impl<H: ToolHost> Turn<'_, H> {
         } else if risk.needs_hold() && (batch_holds || self.conv.pending.is_some()) {
             // An action is already waiting for the user's yes or no, held earlier in this batch or by an earlier
             // call. A second one must not replace it and a call must not cancel it: only the user's own words
-            // end it (REQ-SEC-011). A realtime session reaches this across batches, because its model keeps
-            // calling tools while the question is open; a turn of the model loop reaches it within a batch.
+            // end it (REQ-SEC-011). A turn of the model loop reaches it within a batch.
             self.note_skipped_for_waiting(call, &args, risk.tier);
             "Not run: an action is already waiting for the user's answer, so this one was not held. Do not retry it until the user has answered; they will say yes or no."
                 .to_owned()

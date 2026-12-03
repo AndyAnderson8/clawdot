@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Size gate for the binary that runs on the Echo Dot (spec 0002, REQ-NFR-103: stripped release binary <= 8 MiB).
 #
-#   .github/scripts/dot-size.sh <dot|full> <path-to-binary>
+#   .github/scripts/dot-size.sh dot <path-to-binary>
 #
 # Prints the size and the change since the last recorded measurement to the job summary, and fails above the budget.
 # The recorded sizes below are the 2026-11-11 measurements (docs/reports/2026-11-11-proving-pass.md). They are only
 # for the printed delta and a warning; the limit itself is the spec's. Update them when a size change is accepted.
 set -euo pipefail
 
-label=${1:?label (dot or full)}
+label=${1:?label (dot)}
 bin=${2:?path to the binary}
 
 # Spec 0002 REQ-NFR-103.
@@ -18,7 +18,6 @@ warn_growth=$((100 * 1024))
 
 case "$label" in
   dot) baseline=3247568 ;;
-  full) baseline=3348880 ;;
   *) echo "unknown label: $label" >&2; exit 2 ;;
 esac
 

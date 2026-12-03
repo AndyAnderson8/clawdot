@@ -4,7 +4,7 @@
 //! the tick and the handle on the speaker task) and has one method per kind of event; all of the loop's
 //! behaviour is on it, split by concern: `turns` (a request becomes a turn, a turn ends, a reply is delivered),
 //! `portal` (changes asked for in the web UI) and `connections` (MCP connections made beside the loop).
-//! [`App::run`] only chooses which event is next. Turns, realtime sessions, speech and MCP connections are
+//! [`App::run`] only chooses which event is next. Turns, speech and MCP connections are
 //! tasks beside the loop; they report back through the sources, and nothing here waits for them. The start-up
 //! sequence that builds an `App` is in `startup`; `--voice-in` builds one with [`App::one_shot`] and drives the
 //! same methods without running the loop.
@@ -16,7 +16,6 @@
 
 use crate::app::{Core, Job};
 use crate::connects::Done;
-use crate::rtvoice;
 use crate::runtime::{Brain, SpeakerView};
 use crate::satellite::{Announcer, Ask};
 use crate::session::TurnCtl;
@@ -48,8 +47,6 @@ pub struct Sources {
     pub portal: mpsc::Receiver<Job>,
     /// Finished MCP connections.
     pub mcp: mpsc::Receiver<Done>,
-    /// Requests to start a realtime voice session.
-    pub realtime: mpsc::Receiver<rtvoice::Job>,
     /// Questions from satellites.
     pub asks: mpsc::Receiver<Ask>,
     /// Lines typed at the terminal; only listened to when `console` is set.
@@ -71,7 +68,6 @@ impl Sources {
         Self {
             portal: mpsc::channel(1).1,
             mcp: mpsc::channel(1).1,
-            realtime: mpsc::channel(1).1,
             asks: mpsc::channel(1).1,
             lines: mpsc::channel(1).1,
             console: false,
@@ -185,10 +181,6 @@ impl App {
                 line = self.sources.lines.recv(), if self.sources.console => {
                     self.on_console_line(line).await
                 }
-                Some(job) = self.sources.realtime.recv() => {
-                    self.on_realtime_job(job);
-                    Flow::Continue
-                }
                 Some(ask) = self.sources.asks.recv() => {
                     self.on_ask(ask);
                     Flow::Continue
@@ -245,11 +237,6 @@ impl App {
             ctl,
             origin: Origin::Ask(ask.reply),
         });
-    }
-
-    /// A speaker asked for a realtime voice session.
-    pub fn on_realtime_job(&mut self, job: rtvoice::Job) {
-        self.brain.start_realtime(job, &self.core, &mut self.hub);
     }
 
     /// Once a second: sweep stale conversations, publish the status, hand what is due to the speaker task.

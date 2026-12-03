@@ -161,13 +161,6 @@ function seed(mode: string): Json {
           ["voice", null, "default"],
           ["speech_language", null, "default"],
           ["speech_provider", "openai", "default"],
-          ["realtime_enabled", false, "default"],
-          ["realtime_url", null, "default"],
-          ["realtime_model", null, "default"],
-          ["realtime_voice", "alloy", "default"],
-          ["realtime_usd_per_min_in", 0.03, "default"],
-          ["realtime_usd_per_min_out", 0.1, "default"],
-          ["realtime_max_session_secs", 300, "default"],
           ["listen", "0.0.0.0:3335", "flag", { ignored: true }],
           ["public_url", null, "default"],
           ["daily_spend_usd", null, "default"],
@@ -318,8 +311,6 @@ export const MOCK_ROUTES: readonly { method: string; path: string }[] = [
   { method: "DELETE", path: "/api/llm/key" },
   { method: "PUT", path: "/api/speech/key" },
   { method: "DELETE", path: "/api/speech/key" },
-  { method: "PUT", path: "/api/realtime/key" },
-  { method: "DELETE", path: "/api/realtime/key" },
   { method: "GET", path: "/api/voices" },
   { method: "GET", path: "/api/update" },
   { method: "POST", path: "/api/update/check" },
@@ -392,11 +383,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       key_url: st["keyHint"] ? String(st["keyUrl"] ?? "") || null : null,
     },
     speech: { key_present: !!st["speechKey"], key_hint: st["speechKey"] || null },
-    realtime: {
-      configured: !!st["realtimeKey"],
-      built: st["realtimeBuilt"] !== false,
-      key_hint: st["realtimeKey"] || null,
-    },
     voice_info: { stt_model: "whisper", tts_model: "voice-1", provider: "speech.example" },
     speech_configured: !!st["speechOn"],
     speakers_listen: "0.0.0.0:3336",
@@ -558,10 +544,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         st["keyUrl"] = String(body.url ?? savedLlmUrl());
         return send(200, { hint: st["keyHint"] });
       }
-      for (const [route, slot] of [
-        ["/api/speech/key", "speechKey"],
-        ["/api/realtime/key", "realtimeKey"],
-      ] as const) {
+      for (const [route, slot] of [["/api/speech/key", "speechKey"]] as const) {
         if (m === "PUT" && path === route) {
           const k = String(body.key ?? "");
           if (/\s/.test(k)) return err(400, "A key is one line of letters, digits and dashes, with no spaces.");

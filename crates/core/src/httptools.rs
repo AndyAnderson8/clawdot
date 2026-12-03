@@ -298,8 +298,8 @@ fn tool_secret(
 }
 
 /// One tool and its resolved credential, read once. Kept together and shared by `Arc`, so a copy of the
-/// client copies pointers: a definition and its API key exist once in memory however many turns and
-/// realtime sessions hold a clone.
+/// client copies pointers: a definition and its API key exist once in memory however many turns hold a
+/// clone.
 struct Entry {
     def: ToolDef,
     secret: Option<String>,

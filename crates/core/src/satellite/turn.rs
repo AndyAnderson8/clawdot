@@ -90,8 +90,8 @@ where
             play_audio(wr, &outcome.audio).await?;
             st.out.audio = Audio::Speech;
         } else if outcome.transcript.is_some() && outcome.reply.is_empty() {
-            // A command with nothing to say ("pause", "volume up"): do it now and go quiet. Music that a
-            // realtime session paused comes back (nothing is playing now, or this would not run).
+            // A command with nothing to say ("pause", "volume up"): do it now and go quiet. Music that was
+            // paused comes back (nothing is playing now, or this would not run).
             finish_speech(st, wr).await?;
             if !st.dialog.is_muted() {
                 send(wr, &Message::SetIndicator(Indicator::Idle)).await?;

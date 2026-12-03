@@ -1,4 +1,4 @@
-//! Speech in the portal: the speech and realtime keys, the voice list, and the test phrase (REQ-VOI-022, 023, REQ-CFG-070, 081).
+//! Speech in the portal: the speech key, the voice list, and the test phrase (REQ-VOI-022, 023, REQ-CFG-070, 081).
 
 use super::common::{KeyBody, MAX_BODY, Resp, error, json_or_reply, json_reply};
 use crate::app::Core;
@@ -27,30 +27,6 @@ pub(super) async fn speech_key_set(core: &Core, body: Incoming) -> Resp {
 /// `DELETE /api/speech/key`: forget the stored speech key (an environment variable, if named, applies again).
 pub(super) fn speech_key_clear(core: &Core) -> Resp {
     if let Err(m) = core.secrets().clear(crate::secrets::SPEECH_KEY) {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, &m);
-    }
-    json_reply(StatusCode::OK, &json!({ "hint": null }))
-}
-
-/// `PUT /api/realtime/key`: keep the key for the realtime voice service. It is read at the start of each session, so
-/// it applies to the next one without a restart, and it wins over the environment variable.
-pub(super) async fn realtime_key_set(core: &Core, body: Incoming) -> Resp {
-    let k = match json_or_reply::<KeyBody>(body).await {
-        Ok(k) => k,
-        Err(r) => return r,
-    };
-    if let Err(m) = core.secrets().set(crate::secrets::REALTIME_KEY, &k.key) {
-        return error(StatusCode::BAD_REQUEST, &m);
-    }
-    json_reply(
-        StatusCode::OK,
-        &json!({ "hint": core.secrets().hint(crate::secrets::REALTIME_KEY) }),
-    )
-}
-
-/// `DELETE /api/realtime/key`: forget the stored realtime key.
-pub(super) fn realtime_key_clear(core: &Core) -> Resp {
-    if let Err(m) = core.secrets().clear(crate::secrets::REALTIME_KEY) {
         return error(StatusCode::INTERNAL_SERVER_ERROR, &m);
     }
     json_reply(StatusCode::OK, &json!({ "hint": null }))

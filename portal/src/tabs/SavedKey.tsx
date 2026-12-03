@@ -7,7 +7,7 @@ import { ask } from "../confirm.tsx";
 
 /**
  * A key for a service, pasted once and kept on the device. The page only ever shows its first and last few characters.
- * Used where the key cannot be checked before it is kept (the speech and realtime services): a wrong key shows up the
+ * Used where the key cannot be checked before it is kept (the speech service): a wrong key shows up the
  * first time the service is used, with a plain message.
  */
 export function SavedKey(props: {

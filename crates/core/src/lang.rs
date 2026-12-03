@@ -22,7 +22,7 @@
 //! * `notes.rs`: the replies to note commands.
 //! * `media.rs`: station and playback errors.
 //! * `inbox/summary.rs`: the status and details sentences.
-//! * `app.rs`, `app_loop/turns.rs`, `satellite.rs`, `realtime.rs`, `usage.rs`: error and limit
+//! * `app.rs`, `app_loop/turns.rs`, `satellite.rs`, `usage.rs`: error and limit
 //!   sentences spoken to the user.
 //!
 //! Two other English contracts are deliberately left alone: the tool names and argument values the

@@ -13,7 +13,6 @@
 mod announcer;
 mod handshake;
 mod playback;
-mod realtime;
 mod reply;
 mod session;
 mod settings;

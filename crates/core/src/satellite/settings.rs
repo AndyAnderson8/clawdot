@@ -5,7 +5,6 @@ use super::announcer::Announcer;
 use crate::assistant::Effect;
 use crate::cancel::CancelToken;
 use crate::lang::Language;
-use crate::rtvoice::Realtime;
 use crate::voice::Config as DialogConfig;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -99,12 +98,6 @@ pub struct Settings {
     pub admin_reset: Option<AdminResetHook>,
     /// Set by [`serve`] for a connection from a loopback address; such a peer is on the device itself.
     pub peer_loopback: bool,
-    /// The optional realtime voice (REQ-RTV-009). `None`, or not configured, keeps the normal path.
-    pub realtime: Option<Realtime>,
-    /// A realtime session ends after this long without speech from either side.
-    pub rt_idle: Duration,
-    /// After a realtime failure the normal path is used for this long (REQ-RTV-010).
-    pub rt_cooldown: Duration,
     /// How far ahead of playback a reply is synthesised: the next sentence is asked for when the speaker is
     /// estimated to have this much audio or less left to play. A stop then wastes at most about one sentence.
     pub reply_lead: Duration,
@@ -134,9 +127,6 @@ impl Default for Settings {
             announcer: Announcer::default(),
             admin_reset: None,
             peer_loopback: false,
-            realtime: None,
-            rt_idle: Duration::from_secs(10),
-            rt_cooldown: Duration::from_secs(60),
             reply_lead: Duration::from_secs(2),
             lang: crate::lang::DEFAULT,
             progress_speech: true,

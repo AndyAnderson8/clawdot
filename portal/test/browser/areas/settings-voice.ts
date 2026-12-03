@@ -84,30 +84,8 @@ export async function settingsVoice(c: Ctx): Promise<void> {
       await b.until(`T.text('#speechhint') === 'xi-abc…9876'`, "kept, and shown only as its ends");
       await eq(`document.body.innerText.includes('defghijklmnop')`, false, "never the key itself");
 
-      // Realtime voice: its settings, its key and a plain line about whether it can run.
-      await eq(`T.text('#realtimestate').startsWith('Not ready')`, true, "says it is not ready, and what it needs");
-      await T(`set('#realtimekey', 'sk-realtime-abcdefgh1234')`);
-      await T(`click('#realtimesave')`);
-      await b.until(`T.text('#realtimehint') === 'sk-rea…1234'`, "the realtime key is kept the same way");
-      assert.ok(
-        mock.log.some((l) => l.method === "PUT" && l.path === "/api/realtime/key"),
-        "through its own call",
-      );
-      await T(`set('#f-realtime_enabled', 'true')`);
-      await T(`set('#f-realtime_url', 'wss://rt.example/v1/realtime')`);
-      await T(`set('#f-realtime_model', 'rt-model')`);
-      await b.ev(`T.q('#f-realtime_enabled').form.requestSubmit()`);
-      await b.until(`T.text('#msg').startsWith('Saved')`, "realtime settings saved");
-      assert.deepEqual(mock.log.filter((l) => l.method === "PUT" && l.path === "/api/settings").pop()!.body, {
-        realtime_enabled: true,
-        realtime_url: "wss://rt.example/v1/realtime",
-        realtime_model: "rt-model",
-      });
-      // A build without it says so and offers nothing that would do nothing.
-      await open("open", "#/settings/voice", { speechOn: true, realtimeBuilt: false });
-      await b.until(`!!T.q('#realtimestate')`, "the realtime card");
-      await eq(`T.text('#realtimestate')`, "This build of ClawDot does not include realtime voice.", "says so");
-      await eq(`T.q('#f-realtime_enabled').disabled && T.q('#realtimekey').disabled`, true, "and its controls are off");
+      // Realtime voice was removed (REQ-RTV-008, removed): nothing on the page offers it.
+      await eq(`T.q('#realtimestate') === null && T.q('#f-realtime_enabled') === null`, true, "no realtime card");
 
       // Time zones show their offset, west to east.
       await open("open", "#/settings/general");

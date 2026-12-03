@@ -8,7 +8,7 @@
 //! * [`extensions`], [`httptools`], [`mcp`] and `mcp_server`: tools, connections and skills, and the MCP client and server.
 //! * [`inbox`], [`app`] and [`http`]: events from agents, the shared state behind one lock, and the webhook, announce and bridge routes.
 //! * [`ui`], [`settings`], [`admin`] and [`secrets`]: the portal's API, layered settings, the administrator, stored keys.
-//! * [`satellite`], [`voice`], [`speech`] and [`vad`]: the satellite server and the voice dialog; the optional `realtime` and `esphome` modules.
+//! * [`satellite`], [`voice`], [`speech`] and [`vad`]: the satellite server and the voice dialog; the optional `esphome` module.
 //! * [`sched`]: timers, alarms and reminders. [`audit`]: the record of every action and the daily caps.
 //! * [`store`]: atomic, versioned JSON persistence. `update`: signed updates.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
@@ -49,10 +49,7 @@ mod mcp_server;
 pub mod media;
 pub mod netpolicy;
 pub mod notes;
-#[cfg(feature = "realtime")]
-pub mod realtime;
 mod routes;
-pub mod rtvoice;
 pub mod runtime;
 pub mod satellite;
 pub mod say;

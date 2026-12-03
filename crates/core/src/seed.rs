@@ -70,24 +70,6 @@ const FILE_KEYS: &[FileKey] = &[
     key("max_actions_per_day", "/limits/max_actions_per_day"),
     key("max_costly_per_day", "/limits/max_costly_per_day"),
     key("dry_run", "/limits/dry_run"),
-    key("realtime_enabled", "/voice/realtime/enabled"),
-    key("realtime_url", "/voice/realtime/url"),
-    key("realtime_model", "/voice/realtime/model"),
-    key("realtime_voice", "/voice/realtime/voice"),
-    key("realtime_key_env", "/voice/realtime/key_env"),
-    key(
-        "realtime_transcription_model",
-        "/voice/realtime/transcription_model",
-    ),
-    key("realtime_usd_per_min_in", "/voice/realtime/usd_per_min_in"),
-    key(
-        "realtime_usd_per_min_out",
-        "/voice/realtime/usd_per_min_out",
-    ),
-    key(
-        "realtime_max_session_secs",
-        "/voice/realtime/max_session_secs",
-    ),
 ];
 
 /// The settings sections of `c` as one JSON object, so a row of [`FILE_KEYS`] can find its value by pointer. An
@@ -103,7 +85,6 @@ fn settings_view(c: &Config) -> serde_json::Value {
         "agent": c.agent,
         "speech": c.speech,
         "updates": c.updates,
-        "voice": c.voice,
     })
 }
 
@@ -183,6 +164,7 @@ fn retired_key_warnings(c: &Config) -> Vec<String> {
             "limits.max_requests_per_day",
             c.limits.max_requests_per_day.is_some(),
         ),
+        ("voice.realtime", c.voice.realtime.is_some()),
         ("hive", c.hive.is_some()),
     ];
     present
@@ -422,19 +404,67 @@ mod tests {
         assert!(one[0].contains("limits.max_requests_per_day"));
     }
 
-    // REQ-CFG-088 (removed): a file and a command line written for the hive still start, with one warning each.
+    // REQ-CFG-088, REQ-RTV-008 (both removed): an install set up for the hive or realtime voice still starts. Its
+    // configuration file, command line, saved settings and stored keys keep what those features used; each retired
+    // part of the file and each retired flag gets one warning, and the saved settings and keys load quietly.
     #[test]
-    fn a_retired_hive_section_and_flag_load_with_one_warning_each() {
-        let dir = TempDir::new("seed-hive");
-        let file = r#"{"hive": {"discovery": "native", "publish_name": true}}"#;
-        let (cli, _) = cli::parse(&argv(&dir, &["--hive-discovery", "avahi"])).unwrap();
-        let (_, _, warnings) = resolve(cli, Config::parse(file).unwrap(), &Env::empty()).unwrap();
+    fn an_install_set_up_for_the_hive_and_realtime_voice_still_starts() {
+        use crate::store::JsonStore;
+        let dir = TempDir::new("seed-removed-features");
+        let mut saved = serde_json::Map::new();
+        saved.insert("realtime_enabled".into(), true.into());
+        saved.insert(
+            "realtime_url".into(),
+            "wss://api.openai.com/v1/realtime".into(),
+        );
+        saved.insert("realtime_model".into(), "gpt-realtime".into());
+        saved.insert("realtime_max_session_secs".into(), 120.into());
+        saved.insert("zone".into(), "Europe/Berlin".into());
+        JsonStore::new(dir.0.join("settings.json"), settings::SCHEMA)
+            .save(&saved)
+            .unwrap();
+        let mut keys = std::collections::BTreeMap::new();
+        keys.insert(
+            "realtime_key".to_owned(),
+            "sk-realtime-0123456789".to_owned(),
+        );
+        keys.insert("speech_key".to_owned(), "sk-speech-0123456789".to_owned());
+        JsonStore::new(dir.0.join("secrets.json"), crate::secrets::SCHEMA)
+            .save(&keys)
+            .unwrap();
+        let file = r#"{"voice": {"realtime": {"enabled": true, "url": "wss://api.openai.com/v1/realtime",
+            "model": "gpt-realtime"}}, "hive": {"discovery": "native"}}"#;
+        let (cli, _) = cli::parse(&argv(
+            &dir,
+            &["--hive-discovery", "avahi", "--hive-publish-name"],
+        ))
+        .unwrap();
+        let (_, state, warnings) =
+            resolve(cli, Config::parse(file).unwrap(), &Env::empty()).unwrap();
         assert_eq!(
             warnings,
             [
+                "warning: `voice.realtime` in the configuration file is retired and ignored; remove it",
                 "warning: `hive` in the configuration file is retired and ignored; remove it",
                 "warning: `--hive-discovery` is retired and ignored; remove it",
+                "warning: `--hive-publish-name` is retired and ignored; remove it",
             ]
+        );
+        assert_eq!(
+            state.get("zone"),
+            "Europe/Berlin",
+            "the rest of the saved settings load"
+        );
+        let json = state.json().to_string();
+        assert!(!json.contains("realtime"), "{json}");
+        let secrets = crate::secrets::Secrets::in_dir(&dir.0);
+        assert!(
+            secrets.get("realtime_key").is_none(),
+            "the retired key is not offered"
+        );
+        assert!(
+            secrets.get(crate::secrets::SPEECH_KEY).is_some(),
+            "the other keys stay"
         );
     }
 
@@ -546,17 +576,15 @@ mod tests {
     ];
 
     /// Top-level keys of the file that were retired: accepted so an older file loads, and ignored.
-    const RETIRED_SECTIONS: &[&str] = &["hive"];
+    const RETIRED_SECTIONS: &[&str] = &["voice", "hive"];
 
     /// Fields of the settings sections that are not settings and are not mapped: three were removed and are
-    /// accepted but ignored (see `settings::RETIRED`), `summarize_over_chars` is read from the parsed file, and
-    /// the realtime `provider` has one possible value.
+    /// accepted but ignored (see `settings::RETIRED`), and `summarize_over_chars` is read from the parsed file.
     const NOT_SETTINGS: &[&str] = &[
         "/llm/fallback_model",
         "/llm/summary_model",
         "/limits/max_requests_per_day",
         "/agent/summarize_over_chars",
-        "/voice/realtime/provider",
     ];
 
     /// The top-level keys of the file, as serde lists them in the error for an unknown key.

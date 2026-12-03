@@ -188,14 +188,6 @@ pub(super) fn offered<H: ToolHost>(host: &H, cfg: &TurnConfig) -> Vec<ToolSpec> 
         .collect()
 }
 
-/// The tools to offer a model that runs outside [`run_turn_with`] (a realtime voice session, REQ-RTV-003): the
-/// same list a turn offers, so destructive tools stay out unless the administrator enabled them.
-pub fn tools_for<H: ToolHost>(host: &H, conv: &Conversation, cfg: &TurnConfig) -> Vec<ToolSpec> {
-    let mut tools = offered(host, cfg);
-    tools.extend(pseudo_tools(conv, true));
-    tools
-}
-
 /// Remove a model-supplied `confirmed` argument unless the tool's own schema declares one.
 pub(super) fn drop_confirmed(args: &mut Value, spec: Option<&ToolSpec>) {
     let declared = spec
