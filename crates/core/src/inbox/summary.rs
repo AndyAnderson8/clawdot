@@ -382,6 +382,7 @@ mod tests {
             rel: None,
             state: EventState::New,
             spoken_seq: 0,
+            revision: 0,
         }
     }
 

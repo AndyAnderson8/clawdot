@@ -126,6 +126,14 @@ impl Core {
     /// Hand over the settings state (all layers and the saved file). Nothing in it is a secret.
     pub fn set_settings(&self, mut state: crate::settings::SettingsState) {
         state.set_secrets(self.secrets.clone());
+        // A key stored by an older version names no service: it belongs to the one saved now (REQ-CFG-082).
+        if let Some(url) = state.get("llm_url").as_str()
+            && let Err(e) = self.secrets.bind_llm_key(url)
+        {
+            crate::diag::warn(&format!(
+                "could not record which service the stored key is for: {e}"
+            ));
+        }
         *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(state);
     }
 

@@ -96,9 +96,10 @@ pub fn build_llm(
     let (Some(url), Some(model)) = (url, model) else {
         return Ok(None);
     };
-    // A key pasted into the portal wins; otherwise the environment variable that was named.
+    // A key pasted into the portal for this service wins; otherwise the environment variable that was named. A key
+    // pasted for another service is never sent here (REQ-CFG-082).
     let key = secrets
-        .get(crate::secrets::LLM_KEY)
+        .llm_key_for(url)
         .unwrap_or_else(|| env.get(key_env).unwrap_or_default());
     let backend = Arc::new(HttpBackend::new(url, &key, Duration::from_secs(30))?);
     // The turn settings: the defaults of REQ-AST-019 lowered or switched by the `agent` section. One model
@@ -416,6 +417,7 @@ impl Brain {
             say: out.say,
             effects: out.effects,
             expects_reply: false,
+            long_wait: false,
         })
     }
 

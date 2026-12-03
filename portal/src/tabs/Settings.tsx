@@ -2,7 +2,7 @@ import type { JSX } from "preact";
 import { useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError } from "../api.ts";
 import { currentText, FROM, hintText, labelOf, settingsPatch, type SettingSpec, cents } from "../forms.ts";
-import { providerFor } from "../providers.ts";
+import { keyUsable, providerFor } from "../providers.ts";
 import { TimeField } from "../timefield.tsx";
 import { attempt, adopt, fail, say, useApp } from "../store.ts";
 import { zoneName, zoneOptions } from "../time.ts";
@@ -47,6 +47,7 @@ function Control(props: {
   put: (value: string) => void;
   /** The provider address in the form (saved or not), for the list of models. */
   url: string;
+  /** The device holds a key it may send to that address, so the list can be asked for. */
   hasKey: boolean;
   keyRev: number;
   /** The time zones to offer, or null where the browser cannot list them. */
@@ -70,6 +71,7 @@ function Control(props: {
         url={url}
         rev={String(keyRev)}
         blocked={prov && prov.id !== "custom" && !hasKey ? "Add your API key to see the models" : ""}
+        ask={hasKey}
         onInput={put}
       />
     );
@@ -344,7 +346,7 @@ function GroupForm(props: GroupProps & { onSaved: () => void }): JSX.Element {
                 saved={f.saved === true}
                 put={(x) => setVals({ ...vals, [sp.key]: x })}
                 url={vals["llm_url"] ?? ""}
-                hasKey={settings.llm?.key_present === true}
+                hasKey={keyUsable(settings.llm, currentText(settings, "llm_url"), vals["llm_url"] ?? "")}
                 keyRev={keyRev}
                 zones={zones}
                 browserZone={bz}

@@ -122,6 +122,7 @@ fn start_answering(
                 say: format!("{answer} ({})", ask.text),
                 effects: vec![Effect::VolumeSet(30)],
                 expects_reply: asks,
+                long_wait: false,
             });
         }
     });
@@ -190,6 +191,7 @@ fn play_jazz(_: &str) -> Answer {
             title: "jazz".into(),
         }],
         expects_reply: true,
+        long_wait: false,
     }
 }
 

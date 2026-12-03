@@ -9,7 +9,6 @@ use super::wire::send;
 use crate::cancel::CancelToken;
 use crate::voice::{Synthesizer, Transcriber, VoiceOutcome, hear, sentences};
 use clawdot_protocol::message::{Indicator, Message};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::io::AsyncWrite;
 use tokio::sync::{mpsc, oneshot};
@@ -61,6 +60,16 @@ where
         else {
             return Ok(());
         };
+        // Why a turn went wrong goes to the log, never what was said: the person at the speaker hears only the
+        // error cue or an apology, and the log is the one place that tells "heard nothing" from a failing service.
+        for p in &outcome.problems {
+            eprintln!("clawdot: {p}");
+        }
+        if outcome.transcript.is_none() && outcome.reply.is_empty() && outcome.problems.is_empty() {
+            eprintln!(
+                "clawdot: no words were heard in what the speaker sent, so the turn ended with the error cue"
+            );
+        }
         // A reply made sentence by sentence keeps a stop capture open until its first sound.
         let streamed = outcome.audio.is_empty() && !speak.is_empty();
         if !streamed && st.dialog.is_interrupting() {
@@ -72,8 +81,8 @@ where
             // dialog is still thinking, so the cue and the stop capture work as before.
             st.reply = Some(Reply::new(speak, asked));
         } else if !outcome.audio.is_empty() {
-            if asked {
-                st.dialog.expect_answer();
+            if let Some(wait) = asked {
+                st.dialog.expect_answer(wait);
             }
             self.note_follow_up(&st.dialog);
             st.dialog.on_reply_started();
@@ -118,7 +127,7 @@ where
         st.work = Some(Box::pin(async move {
             let effects = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&effects);
-            let asked = Arc::new(AtomicBool::new(false));
+            let asked = Arc::new(Mutex::new(None));
             let asked_sink = Arc::clone(&asked);
             let heard = hear(&*stt, &pcm, move |text| async move {
                 let (tx, rx) = oneshot::channel();
@@ -137,10 +146,10 @@ where
                 }
                 match rx.await {
                     Ok(a) => {
+                        *asked_sink.lock().unwrap_or_else(PoisonError::into_inner) = a.wait();
                         sink.lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .extend(a.effects);
-                        asked_sink.store(a.expects_reply, Ordering::Relaxed);
                         a.say
                     }
                     Err(_) => "Sorry, I can't answer right now.".to_owned(),
@@ -158,7 +167,7 @@ where
                     problems: heard.problems,
                 },
                 effects,
-                asked: asked.load(Ordering::Relaxed),
+                asked: *asked.lock().unwrap_or_else(PoisonError::into_inner),
                 speak,
             }
         }));

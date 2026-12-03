@@ -313,6 +313,7 @@ impl Inbox {
                 existing.priority = existing.priority.max(mapped.priority);
                 existing.received_at = now.wall;
                 existing.timing.received = now.mono;
+                existing.revision += 1;
                 return Ingest::Coalesced(existing.id);
             }
         }
@@ -349,6 +350,7 @@ impl Inbox {
             rel: None,
             state: EventState::New,
             spoken_seq: 0,
+            revision: 0,
         });
         id
     }
@@ -536,6 +538,17 @@ impl Inbox {
                 self.state.spoken_seq = seq;
             }
         }
+    }
+
+    /// Mark one event as spoken, but only as the copy that was spoken: if newer text was merged into it since the
+    /// copy was taken (`revision` changed), it stays waiting and is announced again with that text
+    /// (REQ-INB-014). Returns whether it was marked.
+    pub fn mark_announced_as(&mut self, id: u64, revision: u64) -> bool {
+        if self.get(id).is_some_and(|e| e.revision != revision) {
+            return false;
+        }
+        self.mark_announced(&[id]);
+        true
     }
 
     /// The user acknowledged an event ("thanks, I'll handle it").

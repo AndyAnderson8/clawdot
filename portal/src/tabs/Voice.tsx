@@ -102,13 +102,18 @@ export function ModelSelect(props: {
   rev: string;
   /** Why the list cannot be asked for yet (no key), or empty. */
   blocked: string;
+  /**
+   * The device holds a key for this address, so the list may be asked for. Without one it is not asked: a key kept for
+   * another service is never sent to this one, so the name is typed (or a key checked) instead.
+   */
+  ask: boolean;
   onInput: (v: string) => void;
 }): JSX.Element {
   const [models, setModels] = useState<string[] | null>(null);
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [again, setAgain] = useState(0);
-  const askable = /^https?:\/\/[^/\s]{2,}/.test(props.url);
+  const askable = props.ask && /^https?:\/\/[^/\s]{2,}/.test(props.url);
   useEffect(() => {
     setModels(null);
     setWhy("");
@@ -185,7 +190,11 @@ export function ModelSelect(props: {
           </button>
         </p>
       ) : (
-        <p class="mut">Choose a provider and the models it offers appear here.</p>
+        <p class="mut">
+          {props.url.trim()
+            ? "Type the name of a model. If the service needs a key, check it above and the models it offers appear here."
+            : "Choose a provider and the models it offers appear here."}
+        </p>
       )}
     </div>
   );

@@ -25,9 +25,11 @@ pure logic, tested with synthetic audio and fake providers, so they run in CI wi
   that is not built.) One exception while it is *thinking and silent*: a wake word opens a short capture that is
   checked for a stop phrase only, and the action button cancels at once (REQ-VOI-020, [agent-loop.md](agent-loop.md)).
   `interrupt_while_working` turns the capture off.
-- **Follow-up window.** After a reply finishes, listening re-opens for `follow_up_secs` (default 8) without the
-  wake word; after a question or a held action it stays open for `follow_up_question_secs` (default 15). If nobody
-  speaks, the dialog goes idle with the error cue. Set `follow_up_secs` to 0 to turn this off.
+- **Follow-up window.** Only a reply that waits for the user's answer re-opens listening without the wake word
+  (REQ-VOI-007): for `follow_up_secs` (default 8) after a reply that ends with a question mark, and for
+  `follow_up_question_secs` (default 15) after an `ask_user` question, a held action, or an announcement that waits
+  for an answer. After any other reply the conversation ends. If nobody speaks, the dialog goes idle with the error
+  cue. Set `follow_up_secs` to 0 to turn this off.
 - **Speech while working.** Plan and progress phrases from the assistant are played as they arrive without ending the
   "thinking" state, so the follow-up window opens only after the final answer (REQ-AST-020).
 - **Thinking cue.** Played once if the reply takes longer than `thinking_delay_ms` (default 1000), and never if the

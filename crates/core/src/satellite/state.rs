@@ -9,7 +9,7 @@ use super::reply::Reply;
 use super::settings::{Ask, Settings};
 use crate::assistant::Effect;
 use crate::cancel::CancelToken;
-use crate::voice::{Dialog, Phase, Step, VoiceOutcome};
+use crate::voice::{Dialog, Phase, Step, VoiceOutcome, Wait};
 use clawdot_protocol::message::Message;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -22,8 +22,9 @@ use tokio::sync::{mpsc, oneshot};
 pub(super) struct Finished {
     pub(super) outcome: VoiceOutcome,
     pub(super) effects: Vec<Effect>,
-    /// The answer ends with a question, so the follow-up window is longer (REQ-AST-021).
-    pub(super) asked: bool,
+    /// The answer waits for the user's reply: the follow-up window opens after it, for this long (REQ-VOI-007,
+    /// REQ-AST-021).
+    pub(super) asked: Option<Wait>,
     /// The sentences of the reply, still to be synthesised and played one at a time (see `reply`). Empty when the
     /// audio is already in `outcome`, or there is nothing to say.
     pub(super) speak: Vec<String>,
@@ -72,11 +73,13 @@ impl<S, T> Env<S, T> {
     /// (`Settings::listen_after_reply`). Called before the reply's first audio is sent, so the device reads it
     /// in time.
     pub(super) fn note_follow_up(&self, dialog: &crate::voice::Dialog) {
+        self.note_listening(dialog.listens_after_reply());
+    }
+
+    /// Tell a device that runs its own follow-up whether listening goes on after the audio now starting.
+    pub(super) fn note_listening(&self, listens: bool) {
         if let Some(flag) = &self.settings.listen_after_reply {
-            flag.store(
-                dialog.listens_after_reply(),
-                std::sync::atomic::Ordering::Release,
-            );
+            flag.store(listens, std::sync::atomic::Ordering::Release);
         }
     }
 }

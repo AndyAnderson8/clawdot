@@ -34,8 +34,24 @@ pub struct Answer {
     pub say: String,
     /// Side effects for the satellite.
     pub effects: Vec<Effect>,
-    /// The answer ends with a question, so listen longer for the reply (REQ-AST-021).
+    /// The answer waits for the user's reply, so the follow-up window opens after it (REQ-VOI-007).
     pub expects_reply: bool,
+    /// The answer is a question asked with `ask_user` or a held action waiting for a yes, so the window is the
+    /// longer one (REQ-AST-021). Read only with `expects_reply`.
+    pub long_wait: bool,
+}
+
+impl Answer {
+    /// How long the follow-up window stays open after this answer, or `None` when it does not open.
+    #[must_use]
+    pub fn wait(&self) -> Option<crate::voice::Wait> {
+        use crate::voice::Wait;
+        self.expects_reply.then_some(if self.long_wait {
+            Wait::Long
+        } else {
+            Wait::Normal
+        })
+    }
 }
 
 /// What a satellite's administrator-reset request does (REQ-SAT-020): open the local reset window and return the

@@ -66,14 +66,26 @@ pub enum Phase {
     Speaking,
 }
 
+/// How long the follow-up window stays open after a reply that waits for the user's answer (REQ-VOI-007,
+/// REQ-AST-021).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wait {
+    /// A reply that ends with a question in the model's own words: [`Config::follow_up_secs`].
+    Normal,
+    /// A question asked with `ask_user`, a held action waiting for a yes, or an announcement that wants an answer:
+    /// [`Config::follow_up_question_secs`], never shorter than the normal window.
+    Long,
+}
+
 /// Dialog settings.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Config {
-    /// Seconds during which listening re-opens without the wake word after a reply that waits for the user's
-    /// answer (REQ-VOI-007); 0 turns follow-ups off. A reply that asks nothing closes the conversation.
+    /// Seconds during which listening re-opens without the wake word after a reply that ends with a question
+    /// (REQ-VOI-007); 0 turns follow-ups off. A reply that asks nothing closes the conversation.
     pub follow_up_secs: u64,
-    /// Seconds the window stays open after a question or a held action (REQ-AST-021). Never shorter than
-    /// `follow_up_secs`, and unused when follow-ups are off.
+    /// Seconds the window stays open after a question asked with `ask_user`, a held action, or an announcement
+    /// that wants an answer (REQ-AST-021, [`Wait::Long`]). Never shorter than `follow_up_secs`, and unused when
+    /// follow-ups are off.
     pub follow_up_question_secs: u64,
     /// Whether a wake word heard while a turn is running (and nothing is playing) opens a short capture that
     /// is checked for a stop phrase (REQ-VOI-020).
@@ -109,8 +121,8 @@ pub struct Dialog {
     interrupt: Option<Endpointer>,
     /// Assistant speech or a tone is playing while the turn still runs (progress speech).
     output_playing: bool,
-    /// The reply waits for the user's answer: the follow-up window opens after it.
-    expects_answer: bool,
+    /// The reply waits for the user's answer: the follow-up window opens after it, for this long.
+    expects_answer: Option<Wait>,
 }
 
 impl Dialog {
@@ -126,7 +138,7 @@ impl Dialog {
             thinking_cued: false,
             interrupt: None,
             output_playing: false,
-            expects_answer: false,
+            expects_answer: None,
         }
     }
 
@@ -163,10 +175,10 @@ impl Dialog {
         }
     }
 
-    /// The next reply waits for the user's answer, so the follow-up window opens after it (REQ-VOI-007,
-    /// REQ-AST-021).
-    pub fn expect_answer(&mut self) {
-        self.expects_answer = true;
+    /// The next reply waits for the user's answer, so the follow-up window opens after it, for as long as `wait`
+    /// says (REQ-VOI-007, REQ-AST-021). Told twice, the longer wait holds.
+    pub fn expect_answer(&mut self, wait: Wait) {
+        self.expects_answer = self.expects_answer.max(Some(wait));
     }
 
     /// Whether the follow-up window will open when the reply now starting has played: follow-ups are on, the
@@ -174,7 +186,7 @@ impl Dialog {
     /// ESPHome satellite) is told this before the reply plays (REQ-ESP-007).
     #[must_use]
     pub fn listens_after_reply(&self) -> bool {
-        !self.muted && self.cfg.follow_up_secs > 0 && self.expects_answer
+        !self.muted && self.cfg.follow_up_secs > 0 && self.expects_answer.is_some()
     }
 
     /// Mute or unmute. Muting abandons whatever was being captured.
@@ -184,7 +196,8 @@ impl Dialog {
         }
         self.muted = muted;
         if muted {
-            self.endpointer.reset();
+            // The tuned endpointer, not a follow-up window's longer one (REQ-VOI-025).
+            self.endpointer = Endpointer::new(self.cfg.vad);
             self.interrupt = None;
             if self.phase == Phase::Listening {
                 self.phase = Phase::Idle;
@@ -195,8 +208,11 @@ impl Dialog {
         }
     }
 
+    /// Listening opened by the wake word or the action button. The endpointer is made afresh from the tuned
+    /// values: a follow-up window replaced it with one that waits longer for speech, and that wait must not
+    /// carry over into later listens (REQ-VOI-025).
     fn start_listening(&mut self) {
-        self.endpointer.reset();
+        self.endpointer = Endpointer::new(self.cfg.vad);
         self.phase = Phase::Listening;
     }
 
@@ -283,7 +299,7 @@ impl Dialog {
         self.phase = Phase::Idle;
         self.thinking_since = None;
         self.interrupt = None;
-        self.expects_answer = false;
+        self.expects_answer = None;
         Step::Nothing
     }
 
@@ -292,24 +308,28 @@ impl Dialog {
         self.phase = Phase::Idle;
         self.thinking_since = None;
         self.interrupt = None;
-        self.expects_answer = false;
+        self.expects_answer = None;
         Step::Cue(Cue::Error)
     }
 
     /// Playback ended. Opens the follow-up window when the reply waits for the user's answer and follow-ups are
-    /// on (REQ-VOI-007, REQ-AST-021); a reply that asks nothing ends the conversation, and the wake word starts
-    /// the next one.
+    /// on: `follow_up_secs` after a reply that ends with a question, the longer `follow_up_question_secs` after
+    /// an `ask_user` question, a held action or an announcement that wants an answer (REQ-VOI-007, REQ-AST-021).
+    /// A reply that asks nothing ends the conversation, and the wake word starts the next one.
     pub fn on_playback_done(&mut self) -> Step {
         self.thinking_since = None;
-        let asked = std::mem::take(&mut self.expects_answer);
-        if self.muted || self.cfg.follow_up_secs == 0 || !asked {
+        let asked = self.expects_answer.take();
+        let Some(wait) = asked.filter(|_| !self.muted && self.cfg.follow_up_secs > 0) else {
             self.phase = Phase::Idle;
             return Step::Nothing;
-        }
-        let secs = self
-            .cfg
-            .follow_up_question_secs
-            .max(self.cfg.follow_up_secs);
+        };
+        let secs = match wait {
+            Wait::Normal => self.cfg.follow_up_secs,
+            Wait::Long => self
+                .cfg
+                .follow_up_question_secs
+                .max(self.cfg.follow_up_secs),
+        };
         let mut vad = self.cfg.vad;
         vad.no_speech_ms = usize::try_from(secs.saturating_mul(1000)).unwrap_or(usize::MAX);
         self.endpointer = Endpointer::new(vad);
@@ -588,7 +608,7 @@ mod tests {
         let mut d = Dialog::new(Config::default());
         d.on_wake();
         assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
-        d.expect_answer();
+        d.expect_answer(Wait::Normal);
         assert!(d.listens_after_reply());
         d.on_reply_started();
         assert_eq!(d.on_playback_done(), Step::Cue(Cue::Listening));
@@ -597,13 +617,12 @@ mod tests {
             matches!(speak_into(&mut d, 0), Step::Utterance(_)),
             "a follow-up is heard"
         );
-        // If nobody speaks within the window (the question window, 15 s) the dialog gives up quietly with the
-        // error cue.
-        d.expect_answer();
+        // If nobody speaks within the window (8 s) the dialog gives up quietly with the error cue.
+        d.expect_answer(Wait::Normal);
         d.on_reply_started();
         d.on_playback_done();
         let mut result = Step::Nothing;
-        for chunk in silence(16_000).chunks(320) {
+        for chunk in silence(9_000).chunks(320) {
             match d.on_audio(0, chunk) {
                 Step::Nothing => {}
                 s => result = s,
@@ -631,10 +650,45 @@ mod tests {
         });
         d.on_wake();
         assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
-        d.expect_answer();
+        d.expect_answer(Wait::Long);
         assert!(!d.listens_after_reply());
         d.on_reply_started();
         assert_eq!(d.on_playback_done(), Step::Nothing);
+    }
+
+    // REQ-VOI-025, REQ-VOI-007: a wake-word listen after a follow-up window gives up after the tuned no-speech
+    // time, not after the follow-up window's longer one.
+    #[test]
+    fn a_wake_word_listen_after_a_follow_up_keeps_the_tuned_no_speech_time() {
+        let mut d = Dialog::new(Config::default());
+        d.on_wake();
+        assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
+        d.expect_answer(Wait::Long);
+        d.on_reply_started();
+        assert_eq!(d.on_playback_done(), Step::Cue(Cue::Listening));
+        assert!(
+            matches!(speak_into(&mut d, 0), Step::Utterance(_)),
+            "the answer"
+        );
+        d.on_reply_started();
+        assert_eq!(
+            d.on_playback_done(),
+            Step::Nothing,
+            "the conversation is over"
+        );
+        // A new conversation with the wake word, and nobody speaks: the error cue comes after 6 s.
+        assert_eq!(d.on_wake(), Step::Cue(Cue::Wake));
+        let mut gave_up_at = None;
+        for (i, c) in silence(10_000).chunks(320).enumerate() {
+            if d.on_audio(0, c) == Step::Cue(Cue::Error) {
+                gave_up_at = Some((i + 1) * 20);
+                break;
+            }
+        }
+        assert!(
+            gave_up_at.is_some_and(|ms| (5_900..=6_100).contains(&ms)),
+            "gave up at {gave_up_at:?} ms; no_speech_ms is 6000"
+        );
     }
 
     #[test]
@@ -642,7 +696,7 @@ mod tests {
         let mut d = Dialog::new(Config::default());
         d.on_wake();
         assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
-        d.expect_answer();
+        d.expect_answer(Wait::Normal);
         d.on_reply_started();
         d.set_muted(true);
         assert!(!d.listens_after_reply());
@@ -766,30 +820,62 @@ mod tests {
         assert!(!d.is_interrupting());
     }
 
-    // REQ-AST-021: after a question the follow-up window opens, for the longer question window, once.
+    // REQ-VOI-007, REQ-AST-021: a reply that ends with a question keeps the normal window (8 s); a question
+    // asked with ask_user or a held action gets the longer one (15 s), for its own reply only.
     #[test]
-    fn the_follow_up_window_after_a_question_is_longer_once() {
-        let heard_after = |secs: usize| {
+    fn the_follow_up_window_after_an_asked_question_is_longer_once() {
+        let heard_after = |wait: Wait, secs: usize| {
             let mut d = thinking();
-            d.expect_answer();
+            d.expect_answer(wait);
             d.on_reply_started();
             assert_eq!(d.on_playback_done(), Step::Cue(Cue::Listening));
             drain(&mut d, &silence(secs * 1000))
         };
         assert_eq!(
-            heard_after(9),
-            Step::Nothing,
-            "still open after 9 s when a question was asked"
+            heard_after(Wait::Normal, 9),
+            Step::Cue(Cue::Error),
+            "8 s after a reply that ends with a question mark"
         );
-        assert_eq!(heard_after(16), Step::Cue(Cue::Error), "but not forever");
+        assert_eq!(
+            heard_after(Wait::Long, 9),
+            Step::Nothing,
+            "still open after 9 s when the assistant asked"
+        );
+        assert_eq!(
+            heard_after(Wait::Long, 16),
+            Step::Cue(Cue::Error),
+            "but not forever"
+        );
+        // Told both, the longer wait holds.
+        let mut d = thinking();
+        d.expect_answer(Wait::Long);
+        d.expect_answer(Wait::Normal);
+        d.on_reply_started();
+        d.on_playback_done();
+        assert_eq!(drain(&mut d, &silence(9_000)), Step::Nothing);
         // The question applies to its own reply only: the next reply, asking nothing, closes the conversation.
         let mut d = thinking();
-        d.expect_answer();
+        d.expect_answer(Wait::Long);
         d.on_reply_started();
         d.on_playback_done();
         d.on_reply_started();
         assert_eq!(d.on_playback_done(), Step::Nothing);
         assert_eq!(d.phase(), Phase::Idle);
+    }
+
+    // REQ-VOI-007: the normal window follows the configured `follow_up_secs`, also when it is short.
+    #[test]
+    fn the_normal_follow_up_window_is_the_configured_one() {
+        let mut d = Dialog::new(Config {
+            follow_up_secs: 3,
+            ..Config::default()
+        });
+        d.on_wake();
+        assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
+        d.expect_answer(Wait::Normal);
+        d.on_reply_started();
+        assert_eq!(d.on_playback_done(), Step::Cue(Cue::Listening));
+        assert_eq!(drain(&mut d, &silence(4_000)), Step::Cue(Cue::Error));
     }
 
     struct Heard(Result<&'static str, &'static str>);

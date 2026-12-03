@@ -31,6 +31,8 @@ pub(super) struct TurnState {
     pub(super) too_long: Option<String>,
     pub(super) last_spoke: Option<Ts>,
     pub(super) spoke_round: bool,
+    /// The system prompt sent on the turn's first round, sent again on every later one.
+    pub(super) system: Option<String>,
 }
 
 impl TurnState {
@@ -43,6 +45,7 @@ impl TurnState {
             too_long: None,
             last_spoke: None,
             spoke_round: false,
+            system: None,
         }
     }
 

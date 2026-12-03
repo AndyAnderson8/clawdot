@@ -25,7 +25,7 @@ cargo build --release -p clawdot-core --features esphome-noise       # plus Nois
 - `psk_env` names the environment variable that holds the device's Noise key (base64, 32 bytes, the `api: encryption: key:` value in its ESPHome configuration). Leave it out for a device without encryption. The key is never written to the file or the log. Needs `esphome-noise`.
 - `reply` is `"whole"` (the default) or `"streamed"`: whether a spoken reply to a person is delivered once it is complete, or starts on the device with its first sentence. See [Streamed replies](#streamed-replies). Unknown values are errors.
 - `media_listen` and `media_url` start a small file server. The device downloads the spoken announcement (and, for devices that cannot take audio over the API connection, the spoken reply) from `media_url`, which must be an address the device can reach. Without them, announcements are declined and logged; spoken replies to a person still work over the API connection.
-- The section needs the `speech` section, as `satellite.listen` does. The follow-up window is 8 seconds unless `satellite.follow_up_secs` is set (which needs `satellite.listen`).
+- The section needs the `speech` section, as `satellite.listen` does. The follow-up window after a reply that ends with a question mark is 8 seconds unless `satellite.follow_up_secs` is set (which needs `satellite.listen`), and 15 seconds after an `ask_user` question, a held action or an announcement that waits for an answer.
 
 A build without the feature refuses a non-empty `esphome` section with a message naming the feature.
 
@@ -49,7 +49,7 @@ The device's run has one speech phase: the first audio after the question is tak
 
 ## Streamed replies
 
-The pipeline speaks a reply [sentence by sentence](speech-latency.md): `audio-start`, each sentence's chunks as soon as it is made, `audio-stop`. With `"reply": "whole"` the client collects all of that and acts at `audio-stop`, so the first sound waits for every sentence to be synthesised. With `"reply": "streamed"` it acts at `audio-start`, which the session sends when the first sentence is ready. Only replies to a run the device started are affected; announcements (collected, then announced by URL), an abandoned run's reply and the commands are unchanged.
+The pipeline speaks a reply [sentence by sentence](speech-latency.md): `audio-start`, each sentence's chunks as soon as it is made, `audio-stop`. With `"reply": "whole"` the client collects all of that and acts at `audio-stop`, so the first sound waits for every sentence to be synthesised; the session makes them back to back for such a device, since pacing synthesis to the playback (`reply_lead`) would only add the earlier sentences' playing time to the wait. With `"reply": "streamed"` it acts at `audio-start`, which the session sends when the first sentence is ready. Only replies to a run the device started are affected; announcements (collected, then announced by URL), an abandoned run's reply and the commands are unchanged.
 
 | Device | `whole` | `streamed` |
 |---|---|---|
@@ -73,6 +73,7 @@ The pipeline speaks a reply [sentence by sentence](speech-latency.md): `audio-st
 - One connection holds one frame plus the reply audio in memory (at most 4 MiB; a streamed reply is held in the same bounded buffer). The file server keeps four files for two minutes and serves only `GET`/`HEAD /esphome/<128-bit token>.wav`.
 - The plaintext API is for a trusted network. Use Noise where the device supports it.
 - Text from a device is untrusted and is clipped and control-character-stripped before it reaches a log line.
+- The log says when a device connects (`esphome <name>: connected to "<its name>"`) and why a connection failed or ended; a failure that repeats the last one is said once, but the end of a connection that held is always said. A turn that ends with the error cue says why: a speech-service failure, or that no words were heard. What was said is never logged.
 
 ## Resetting the administrator password
 
