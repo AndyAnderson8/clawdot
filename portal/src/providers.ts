@@ -1,5 +1,5 @@
 // Ready-made choices for the provider, so a person picks a name instead of typing an address. Every one speaks the
-// OpenAI-style chat protocol that ClawDot uses. The key is pasted on the Assistant page and kept on the device.
+// OpenAI-style chat protocol except Anthropic, which ClawDot speaks natively. The key is pasted on the Assistant page.
 export interface Provider {
   id: string;
   name: string;
@@ -35,7 +35,7 @@ export const PROVIDERS: Provider[] = [
     url: "https://api.anthropic.com/v1",
     model: "claude-sonnet-5-5",
     keyEnv: "ANTHROPIC_API_KEY",
-    note: "The makers of Claude, through their OpenAI-compatible address.",
+    note: "The makers of Claude. ClawDot speaks their own API, so the model keeps its reasoning between steps.",
   },
   {
     id: "custom",
