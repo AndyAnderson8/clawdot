@@ -4,10 +4,13 @@ export class ApiError extends Error {
   status: number;
   /** A short machine-readable cause, when the device gives one (for example `no_speaker`). */
   reason: string;
-  constructor(message: string, status: number, reason = "") {
+  /** The session token the call was sent with, so a refusal of an old one can be told from one of the current. */
+  sent: string;
+  constructor(message: string, status: number, reason = "", sent = "") {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.sent = sent;
   }
 }
 
@@ -49,7 +52,8 @@ export async function api<T = unknown>(
   timeoutMs = TIMEOUT_MS,
 ): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = "Bearer " + token;
+  const sent = token;
+  if (sent) headers["Authorization"] = "Bearer " + sent;
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs);
   let r: Response;
@@ -79,6 +83,7 @@ export async function api<T = unknown>(
       data.message ?? data.error ?? `The device answered with error ${r.status}.`,
       r.status,
       data.reason ?? "",
+      sent,
     );
   return data as T;
 }
@@ -86,6 +91,14 @@ export async function api<T = unknown>(
 /** What the page says when the device does not answer. Both go by themselves once it answers again. */
 export const UNREACHABLE = "Cannot reach the device. Check that it is on and on your network, then try again.";
 export const TIMED_OUT = "The device did not answer in time. Try again.";
+
+/**
+ * A 401 for a call sent with a session that has since been replaced by a new sign-in: it says nothing about the
+ * session the page holds now.
+ */
+export function staleRefusal(x: unknown): boolean {
+  return x instanceof ApiError && x.status === 401 && token !== "" && x.sent !== token;
+}
 
 /** The text to show for a failed call, as the page has always worded it. */
 export function failText(x: unknown): { text: string; signIn: boolean } {

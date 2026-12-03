@@ -5,7 +5,7 @@ import { Dashboard } from "./tabs/Dashboard.tsx";
 import { Clock } from "./tabs/Reminders.tsx";
 import { Media } from "./tabs/Media.tsx";
 import { SettingsPage } from "./tabs/SettingsPage.tsx";
-import { AuthShell, Login, Setup, Waiting } from "./auth.tsx";
+import { AuthShell, Login, Setup, SignInAgain, Waiting } from "./auth.tsx";
 import { Logo, Wordmark } from "./brand.tsx";
 import { say, useApp } from "./store.ts";
 import { ConfirmHost } from "./confirm.tsx";
@@ -127,6 +127,7 @@ export function App(): JSX.Element {
   return (
     <div class={"shell" + (inApp ? " in" : "")}>
       <ConfirmHost />
+      {inApp && s.relogin ? <SignInAgain /> : null}
       {inApp ? <Rail tab={tab} /> : null}
       <div class="stage">
         <div id="top">

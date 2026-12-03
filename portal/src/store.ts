@@ -1,6 +1,6 @@
 // What the page knows, and the actions that change it. One small store; components subscribe with useApp().
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, ApiError, failText, hasToken, keep, TIMED_OUT, UNREACHABLE } from "./api.ts";
+import { api, ApiError, failText, hasToken, keep, staleRefusal, TIMED_OUT, UNREACHABLE } from "./api.ts";
 import type { AuthState, Extensions, Overview, Settings, Status } from "./types.ts";
 
 export type View = "" | "setup" | "login" | "app";
@@ -27,6 +27,11 @@ export interface AppState {
   /** Bumped to make every open tab fetch its own data again. */
   tick: number;
   toast: { text: string; bad: boolean };
+  /**
+   * The session ended while the portal was open (the device restarted, or a ninth sign-in pushed this one out). The
+   * sign-in box shows over the page, which stays as it was, and nothing is fetched until it is done (REQ-CFG-086).
+   */
+  relogin: boolean;
   /** The device did not answer when the page opened; it is asked again by itself (REQ-CFG-087). */
   waiting: boolean;
   /** Whether the device looks for other speakers; null until it has said (REQ-CFG-088). */
@@ -50,6 +55,7 @@ let state: AppState = {
   fresh: {},
   tick: 0,
   toast: { text: "", bad: false },
+  relogin: false,
   waiting: false,
   hive: null,
 };
@@ -166,10 +172,21 @@ export function say(text: string, bad = false): void {
   if (text && !bad) toastTimer = window.setTimeout(() => set({ toast: { text: "", bad: false } }), 5000);
 }
 
-/** Show a failed call. A 401 sends the person back to sign in. */
+/**
+ * Show a failed call. A 401 asks the person to sign in again: over the open portal, which keeps what was typed and
+ * any open dialog (REQ-CFG-086), or on the sign-in page before the portal has opened.
+ */
 export function fail(x: unknown): void {
   const f = failText(x);
   if (f.signIn) {
+    // Sent before a new sign-in: the session the page holds now is fine.
+    if (staleRefusal(x)) return;
+    if (state.view === "app") {
+      keep("");
+      // Webhook tokens made in the old session are shown only to it.
+      set({ relogin: true, fresh: {} });
+      return;
+    }
     keep("");
     signedOut();
     void start();
@@ -192,6 +209,7 @@ export async function loadCore(): Promise<void> {
 
 /** Refresh the shared data, then tell the open tab to refresh its own. */
 export async function load(): Promise<void> {
+  if (state.relogin) return;
   try {
     await loadCore();
     if (sayingUnreachable()) say("");
@@ -343,5 +361,16 @@ export function adopt(next: Settings, remount = false): Settings {
 
 /** Forget everything the last session held (webhook tokens, settings, listings), so the next sign-in starts clean. */
 export function signedOut(): void {
-  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, hive: null });
+  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, relogin: false, hive: null });
+}
+
+/**
+ * Signed in again over the open portal: close the sign-in box, and fetch what is shown again. Settings are not fetched
+ * again, so the forms keep what was typed and not yet saved (REQ-CFG-086).
+ */
+export async function resumed(token: string): Promise<void> {
+  keep(token);
+  set({ relogin: false });
+  say("");
+  await load();
 }

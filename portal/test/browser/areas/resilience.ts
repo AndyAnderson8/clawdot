@@ -1,14 +1,52 @@
-// The page under trouble: a device that does not answer when the page opens or stops answering for a while
-// (REQ-CFG-087), and a device with no hive (REQ-CFG-088).
+// The page under trouble: a session that ends while something is being typed (REQ-CFG-086), a device that does not
+// answer when the page opens or stops answering for a while (REQ-CFG-087), and a device with no hive (REQ-CFG-088).
 // These cut the connection on purpose, which the browser reports as console errors, so they run last and take back
 // the errors they cause.
 import assert from "node:assert/strict";
 import { sleep } from "../chrome.ts";
+import { PASSWORD } from "../mock-api.ts";
 import type { Ctx } from "../harness.ts";
 
 export async function resilience(c: Ctx): Promise<void> {
   const { b, mock, open, T, eq, section, step } = c;
   const problems = b.problems.length;
+
+  await step("a session that ends mid-edit keeps the open dialog and what was typed (REQ-CFG-086)", async () => {
+    await open("password");
+    await b.until(`!!T.q('#pw')`, "sign-in screen");
+    await T(`set('#pw', ${JSON.stringify(PASSWORD)})`);
+    await T(`submit('#loginform')`);
+    await b.until(`!!T.q('#band')`, "portal");
+    await b.ev(`location.hash = '#/clock/timers'`);
+    await T(`click('#addclock')`);
+    await b.until(`T.q('#clockdialog').open === true`, "the add dialog");
+    await T(`set('#rlabel', 'typed before the restart')`);
+    await T(`set('#ramount', '7')`);
+    mock.state["session"] = "restarted"; // the device restarted and forgot every session
+    const before = mock.state["schedule"] as unknown[];
+    await T(`submit('#clockdialog form')`);
+    await b.until(`T.q('#relogin')?.open === true`, "the sign-in box");
+    await eq(`T.q('#clockdialog').open`, true, "the add dialog is still open under it");
+    await eq(`T.q('#rlabel').value`, "typed before the restart", "with what was typed");
+    await eq(`T.q('#ramount').value`, "7", "all of it");
+    await eq(`T.q('#login') === null && !!T.q('#band')`, true, "no switch to the sign-in page");
+    assert.equal((mock.state["schedule"] as unknown[]).length, before.length, "nothing was added");
+    // Escape does not close it: the page needs a sign-in to go on.
+    await b.ev(`T.q('#relogin').dispatchEvent(new Event('cancel', { cancelable: true }))`);
+    await eq(`T.q('#relogin').open`, true, "Escape does not close it");
+    // While it is open the page asks the device nothing.
+    const asked = mock.log.length;
+    await T(`set('#rpw', ${JSON.stringify(PASSWORD)})`);
+    assert.equal(mock.log.length, asked, "no polling under the box");
+    await T(`submit('#reloginform')`);
+    await b.until(`T.q('#relogin') === null`, "signed in again");
+    await eq(`T.q('#clockdialog').open && T.q('#rlabel').value`, "typed before the restart", "the dialog goes on");
+    await T(`submit('#clockdialog form')`);
+    await b.until(`T.q('#clockdialog').open === false`, "saved after signing in, without typing again");
+    const post = mock.log.filter((l) => l.method === "POST" && l.path === "/api/schedule").pop()!;
+    assert.deepEqual(post.body, { kind: "timer", label: "typed before the restart", seconds: 420 });
+    assert.equal(post.auth, "Bearer sess-login", "with the new session");
+  });
 
   await step("a page opened while the device does not answer waits, retries and recovers (REQ-CFG-087)", async () => {
     let down = true;
