@@ -6,7 +6,7 @@ import { api, failText, keep } from "./api.ts";
 import { Logo, Wordmark } from "./brand.tsx";
 import { Forgot } from "./forgot.tsx";
 import { useBusy } from "./parts.tsx";
-import { attempt, say, start, useApp } from "./store.ts";
+import { attempt, retryNow, say, start, useApp } from "./store.ts";
 
 const LEDS = 12;
 
@@ -230,6 +230,24 @@ export function Login(): JSX.Element {
         </button>
       </form>
       <Forgot />
+    </section>
+  );
+}
+
+/** The page opened while the device did not answer. It asks again by itself; Retry asks now (REQ-CFG-087). */
+export function Waiting(): JSX.Element {
+  const [busy, run] = useBusy();
+  return (
+    <section id="waiting" class="card" aria-live="polite">
+      <h2>Waiting for the device</h2>
+      <p class="mut">
+        It does not answer yet. It may be starting or off the network. This page keeps trying by itself.
+      </p>
+      <div class="row">
+        <button id="retry" type="button" disabled={busy} onClick={() => void run(retryNow)}>
+          {busy ? "Trying" : "Retry"}
+        </button>
+      </div>
     </section>
   );
 }

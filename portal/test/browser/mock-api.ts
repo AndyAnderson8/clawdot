@@ -433,6 +433,13 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       // A test can make chosen calls fail: `refuse` gives a status and a message for each call to turn away.
       const refuse = st["refuse"] as
         ((method: string, path: string, body: Json | null) => [number, string] | undefined) | undefined;
+      // A device that does not answer at all: `drop` says which calls to cut off with no answer, as a device that is
+      // off or restarting does.
+      const drop = st["drop"] as ((method: string, path: string) => boolean) | undefined;
+      if (drop?.(m, path)) {
+        req.socket.destroy();
+        return;
+      }
       const refused = refuse?.(m, path, body);
       if (refused) return err(refused[0], refused[1]);
 

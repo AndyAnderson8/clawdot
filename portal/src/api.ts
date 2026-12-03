@@ -69,7 +69,7 @@ export async function api<T = unknown>(
     }
   } catch (x) {
     // A device that does not answer must not leave a button waiting for ever.
-    if (stop.signal.aborted) throw new Error("The device did not answer in time. Try again.");
+    if (stop.signal.aborted) throw new Error(TIMED_OUT);
     throw x;
   } finally {
     clearTimeout(timer);
@@ -83,14 +83,17 @@ export async function api<T = unknown>(
   return data as T;
 }
 
+/** What the page says when the device does not answer. Both go by themselves once it answers again. */
+export const UNREACHABLE = "Cannot reach the device. Check that it is on and on your network, then try again.";
+export const TIMED_OUT = "The device did not answer in time. Try again.";
+
 /** The text to show for a failed call, as the page has always worded it. */
 export function failText(x: unknown): { text: string; signIn: boolean } {
   const status = x instanceof ApiError ? x.status : 0;
   if (status === 401) return { text: "Please sign in again.", signIn: true };
   if (status === 429) return { text: "Too many attempts. Wait a few seconds and try again.", signIn: false };
   // A browser words "the device cannot be reached" in its own way ("Failed to fetch", "Load failed"); say it plainly.
-  if (x instanceof TypeError)
-    return { text: "Cannot reach the device. Check that it is on and on your network, then try again.", signIn: false };
+  if (x instanceof TypeError) return { text: UNREACHABLE, signIn: false };
   const msg = x instanceof Error ? x.message : "";
   return { text: msg || "Something went wrong. Try again.", signIn: false };
 }

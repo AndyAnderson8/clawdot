@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { afterEach, beforeEach } from "node:test";
-import { change, deviceNow, get, load, loadExt, set } from "../../src/store.ts";
+import { UNREACHABLE } from "../../src/api.ts";
+import { change, deviceNow, get, load, loadExt, retryDelay, set } from "../../src/store.ts";
 import type { Extensions, Overview } from "../../src/types.ts";
 
 test("the device's clock is what it reported, not this browser's", () => {
@@ -59,4 +60,29 @@ test("the status says whether the device looks for other speakers", async () => 
   await done;
   assert.equal(get().hive, false);
   set({ overview: null, status: null, hive: null });
+});
+
+// REQ-CFG-087
+test("an unreachable device is asked again after 2, 4 and 8 seconds, then every 15", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map(retryDelay), [2000, 4000, 8000, 15000, 15000, 15000]);
+});
+
+// REQ-CFG-087
+test("the toast that says the device cannot be reached goes once it answers", async () => {
+  set({ view: "app", toast: { text: UNREACHABLE, bad: true } });
+  const done = load();
+  pending[0]!.resolve(json({ now: 1, status: null }));
+  await new Promise((r) => setTimeout(r, 0));
+  pending[1]!.resolve(json({ now: 1, endpoints: [], events: [] }));
+  await done;
+  assert.equal(get().toast.text, "");
+  // Any other error stays until it is closed.
+  set({ toast: { text: "That name is taken.", bad: true } });
+  const again = load();
+  pending[2]!.resolve(json({ now: 1, status: null }));
+  await new Promise((r) => setTimeout(r, 0));
+  pending[3]!.resolve(json({ now: 1, endpoints: [], events: [] }));
+  await again;
+  assert.equal(get().toast.text, "That name is taken.");
+  set({ view: "", toast: { text: "", bad: false }, overview: null, status: null });
 });

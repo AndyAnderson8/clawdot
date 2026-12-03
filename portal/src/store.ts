@@ -1,6 +1,6 @@
 // What the page knows, and the actions that change it. One small store; components subscribe with useApp().
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, ApiError, failText, hasToken, keep } from "./api.ts";
+import { api, ApiError, failText, hasToken, keep, TIMED_OUT, UNREACHABLE } from "./api.ts";
 import type { AuthState, Extensions, Overview, Settings, Status } from "./types.ts";
 
 export type View = "" | "setup" | "login" | "app";
@@ -27,6 +27,8 @@ export interface AppState {
   /** Bumped to make every open tab fetch its own data again. */
   tick: number;
   toast: { text: string; bad: boolean };
+  /** The device did not answer when the page opened; it is asked again by itself (REQ-CFG-087). */
+  waiting: boolean;
   /** Whether the device looks for other speakers; null until it has said (REQ-CFG-088). */
   hive: boolean | null;
 }
@@ -48,6 +50,7 @@ let state: AppState = {
   fresh: {},
   tick: 0,
   toast: { text: "", bad: false },
+  waiting: false,
   hive: null,
 };
 const subscribers = new Set<() => void>();
@@ -174,6 +177,11 @@ export function fail(x: unknown): void {
   say(f.text, true);
 }
 
+/** Whether the toast says the device did not answer, which an answer makes untrue (REQ-CFG-087). */
+function sayingUnreachable(): boolean {
+  return state.toast.bad && (state.toast.text === UNREACHABLE || state.toast.text === TIMED_OUT);
+}
+
 // ----- loading -----
 
 export async function loadCore(): Promise<void> {
@@ -186,6 +194,7 @@ export async function loadCore(): Promise<void> {
 export async function load(): Promise<void> {
   try {
     await loadCore();
+    if (sayingUnreachable()) say("");
     set({ tick: state.tick + 1 });
   } catch (x) {
     fail(x);
@@ -242,15 +251,51 @@ export async function refreshWindow(): Promise<void> {
   }
 }
 
+/** How long to wait before asking an unreachable device again, after `n` tries: 2, 4, 8, then 15 seconds. */
+export function retryDelay(n: number): number {
+  return Math.min(15000, 2000 * 2 ** Math.max(0, n));
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retries = 0;
+
+/** The device did not answer when the page opened: say so and ask again later, while the page is in view. */
+function waitForDevice(): void {
+  set({ waiting: true });
+  if (sayingUnreachable()) say("");
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(askAgain, retryDelay(retries++));
+}
+
+function askAgain(): void {
+  if (typeof document !== "undefined" && document.hidden) {
+    // Asked again when the page is looked at; the same function is added once however often this runs.
+    document.addEventListener("visibilitychange", askAgain, { once: true });
+    return;
+  }
+  void start();
+}
+
+/** The Retry button: ask now, and start the waits again from the shortest. */
+export function retryNow(): Promise<void> {
+  retries = 0;
+  return start();
+}
+
 /** Decide what to show: setup, sign-in, or the portal. */
 export async function start(): Promise<void> {
+  clearTimeout(retryTimer);
   let st: AuthState;
   try {
     st = await api<AuthState>("GET", "/api/auth");
   } catch (x) {
-    say(failText(x).text, true);
+    // Opened while the device is off or restarting: wait for it (REQ-CFG-087).
+    if (state.view === "") waitForDevice();
+    else say(failText(x).text, true);
     return;
   }
+  retries = 0;
+  if (state.waiting) set({ waiting: false });
   set({
     mode: st.mode,
     version: st.version,
@@ -272,6 +317,7 @@ export async function start(): Promise<void> {
     const settings = await api<Settings>("GET", "/api/settings");
     set({ settings, settingsRev: state.settingsRev + 1 });
     await loadCore();
+    if (sayingUnreachable()) say("");
     set({ view: "app" });
   } catch (x) {
     if (x instanceof ApiError && x.status === 401) {
@@ -279,7 +325,8 @@ export async function start(): Promise<void> {
       signedOut();
       set({ view: "login" });
       say("Please sign in.", true);
-    } else fail(x);
+    } else if (state.view === "") waitForDevice();
+    else fail(x);
   }
 }
 

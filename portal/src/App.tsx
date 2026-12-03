@@ -5,7 +5,7 @@ import { Dashboard } from "./tabs/Dashboard.tsx";
 import { Clock } from "./tabs/Reminders.tsx";
 import { Media } from "./tabs/Media.tsx";
 import { SettingsPage } from "./tabs/SettingsPage.tsx";
-import { AuthShell, Login, Setup } from "./auth.tsx";
+import { AuthShell, Login, Setup, Waiting } from "./auth.tsx";
 import { Logo, Wordmark } from "./brand.tsx";
 import { say, useApp } from "./store.ts";
 import { ConfirmHost } from "./confirm.tsx";
@@ -144,6 +144,7 @@ export function App(): JSX.Element {
           ) : null}
         </div>
         <main>
+          {!s.view && s.waiting ? <Waiting /> : null}
           {inApp ? (
             <div id="app">
               <div id="panel" tabIndex={-1}>
