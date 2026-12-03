@@ -42,7 +42,7 @@ scripts/dev/dot-push.sh HOST path/to/clawdot
 
 The script streams the file through `ssh` (the image has no `scp` or `sftp`), checks its SHA-256 on the device, runs `--version` there, keeps the old binary as `clawdot.prev`, stops the running copy, and waits for the portal to answer. If the new build crashes three times at start, the supervisor ([`dot-run.sh`](../../scripts/dev/dot-run.sh)) puts `clawdot.prev` back.
 
-The supervisor starts every run with a fresh `clawdot.log` and keeps the run before it as `clawdot.log.1`, so the output of a crash, and its note that it put the previous version back, are in one of the two. It also opens the portal port (3335) to the home network `192.168.0.0/24`. For a different network, add a line such as `CLAWDOT_LAN=10.0.0.0/24` to `/data/clawdot/env`, which `run.sh` reads at start.
+The supervisor starts every run with a fresh `clawdot.log` and keeps the run before it as `clawdot.log.1`, so the output of a crash, and its note that it put the previous version back, are in one of the two. It also opens the portal port (3335) to the home network `192.168.0.0/24`. `/data/clawdot/env` is optional; `run.sh` reads it at start when it is there. For a different network, add a line such as `CLAWDOT_LAN=10.0.0.0/24` to it. If you change the port of the listen address (in the portal's Settings or in `clawdot.json`), add the same port as `CLAWDOT_PORT=8080` there too, or the firewall keeps only 3335 open and the portal cannot be reached from the network after the restart; then give `dot-push.sh` the port as well (`scripts/dev/dot-push.sh HOST path/to/clawdot ~/.ssh/clawdot_dot 8080`, or `CLAWDOT_PORT=8080` in its environment).
 
 ## Telling ClawDot what the device is
 
