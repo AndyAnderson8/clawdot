@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::{Adapters, Limits, Stores};
+use crate::app::{Adapters, Core, Limits, Stores};
 use crate::sched::SystemClock;
 use crate::startup::build_brain;
 use crate::store::testutil::TempDir;

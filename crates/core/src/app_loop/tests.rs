@@ -68,13 +68,11 @@ async fn rig_with(dir: &TempDir, extra: &[&str], clock: Arc<dyn Clock + Send + S
     // Nothing sends on these; the loop is driven by calling its methods.
     let (_p, portal) = mpsc::channel(1);
     let (_m, mcp) = mpsc::channel(1);
-    let (_r, realtime) = mpsc::channel(1);
     let (_a, asks) = mpsc::channel(1);
     let (_l, lines) = mpsc::channel(1);
     let sources = Sources {
         portal,
         mcp,
-        realtime,
         asks,
         lines,
         console: true,

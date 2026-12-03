@@ -17,7 +17,7 @@ ClawDot has three goals:
 - **Speaks for your agents.** Webhooks, a one-line announce API and an MCP server let other programs talk through the speaker and ask you questions ([announce](docs/guides/announce.md), [MCP](docs/architecture/mcp.md)).
 - **Remembers what you ask it to**, and follows skills you write or import ([memory and skills](docs/guides/memory-and-skills.md)).
 - **Has a web portal** built into the program for setup, settings, tools, activity and logs. Nothing is installed in the browser and nothing is loaded from elsewhere.
-- **Speech services are your choice:** an OpenAI-style server (including [one that runs on your own machine](docs/guides/local-speech.md)), ElevenLabs or Deepgram, and an optional realtime voice service ([speech providers](docs/guides/speech-providers.md)).
+- **Speech services are your choice:** an OpenAI-style server (including [one that runs on your own machine](docs/guides/local-speech.md)), ElevenLabs or Deepgram ([speech providers](docs/guides/speech-providers.md)).
 
 ## Status
 
@@ -28,8 +28,7 @@ ClawDot has three goals:
 | Core: turns, tools, the gate, inbox, portal, settings | Built, covered by about 850 unit tests, a whole-process test suite and replayed evaluation scenarios, run on every change |
 | Runs on a small ARM speaker | Shown on one Echo Dot (2nd generation) running a Linux image: 3.5 MB program, about 3 MB of memory |
 | Voice loop end to end | Works with a local speech server; time to the first spoken word is being worked on |
-| Realtime voice, ElevenLabs, Deepgram | Built and tested against stand-ins; not yet proven against the real services |
-| Speakers that find and share with each other | Discovery only |
+| ElevenLabs, Deepgram | Built and tested against stand-ins; not yet proven against the real services |
 | First tagged release | Not yet |
 
 The [roadmap](docs/roadmap.md) has the detail, and [docs/reports](docs/reports/) has dated reviews of what is proven and what is not.

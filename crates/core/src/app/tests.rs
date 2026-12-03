@@ -707,20 +707,6 @@ fn a_hook_payload_cannot_choose_who_the_speaker_names() {
     assert!(!line.contains("Mum") && !line.contains("bank"), "{line}");
 }
 
-// REQ-RTV-011
-#[test]
-fn one_field_of_the_status_can_be_replaced_between_snapshots() {
-    let (c, _) = core();
-    c.patch_ui_status("realtime", serde_json::json!({"active": true}));
-    assert!(c.ui_status().is_null(), "nothing before the first snapshot");
-    c.set_ui_status(serde_json::json!({"version": "9", "realtime": {"active": false}}));
-    c.patch_ui_status("realtime", serde_json::json!({"active": true}));
-    assert_eq!(
-        c.ui_status(),
-        serde_json::json!({"version": "9", "realtime": {"active": true}})
-    );
-}
-
 // ----- durations run on the monotonic clock (REQ-CFG-019, REQ-CFG-069, REQ-SEC-004) -----
 
 fn stepping_core() -> (Core, Arc<crate::sched::testclock::StepClock>) {

@@ -36,7 +36,7 @@ scripts/check.sh --fast           # quick check scoped to what you changed (the 
 scripts/check.sh                  # every gate: format, clippy, tests, docs, commit messages, portal, shell, deny
 ```
 
-`scripts/check.sh` must pass before you ask for a merge. The full gate also builds and tests the optional `realtime` feature and replays the agent-loop evaluation scenarios.
+`scripts/check.sh` must pass before you ask for a merge. The full gate also replays the agent-loop evaluation scenarios.
 
 ### Landing (maintainers)
 

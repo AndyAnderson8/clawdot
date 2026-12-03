@@ -6,7 +6,7 @@ export async function layout(c: Ctx): Promise<void> {
   const { b, open, T, eq, viewport, step } = c;
   await step("Settings: sections in a tab strip, native dropdowns, no horizontal scroll at 360 px", async () => {
     await open("open", "#/settings");
-    await b.until(`T.all('.tabs a').length === 13`, "the section tabs");
+    await b.until(`T.all('.tabs a').length === 12`, "the section tabs");
     await eq(
       `T.all('.tabs a').map((a) => a.textContent)`,
       [
@@ -20,7 +20,6 @@ export async function layout(c: Ctx): Promise<void> {
         "Memory",
         "Media",
         "Webhooks",
-        "Speakers",
         "Security",
         "About",
       ],
@@ -61,7 +60,6 @@ export async function layout(c: Ctx): Promise<void> {
       "media",
       "memory",
       "webhooks",
-      "speakers",
       "security",
       "about",
     ])

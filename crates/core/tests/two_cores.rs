@@ -1,5 +1,5 @@
 //! Two cores in one process, each with its own data directory, share nothing (architecture review C6).
-//! Before, the pasted keys, the speech registry and source, and the hive were process-wide statics, so a
+//! Before, the pasted keys and the speech registry and source were process-wide statics, so a
 //! second core would have seen the first one's keys and moved its voice.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -117,35 +117,6 @@ fn each_core_has_its_own_speech_server_and_key() {
     assert_eq!(sb.url, "http://b.example/v1");
     assert_eq!(sa.key, "xi-key-for-a-0123456789");
     assert_eq!(sb.key, "", "b did not pick up a's pasted key");
-}
-
-#[cfg(feature = "hive")]
-#[test]
-fn each_core_has_its_own_hive() {
-    use clawdot_core::hive::{Mode, Options};
-    let (da, db) = (Dir::new("hive-a"), Dir::new("hive-b"));
-    let (a, b) = (open(&da), open(&db));
-    let opts = |port| Options {
-        mode: Mode::Off,
-        port,
-        addr: None,
-        publish_name: false,
-        name: String::new(),
-    };
-    assert!(a.hive().is_none());
-    let started = clawdot_core::hive::start(&da.0, &opts(3001));
-    assert_eq!(started.problem, None);
-    a.set_hive(started.hive.unwrap());
-    assert!(b.hive().is_none(), "starting a's hive did not start b's");
-    let started = clawdot_core::hive::start(&db.0, &opts(3002));
-    b.set_hive(started.hive.unwrap());
-    let (ja, jb) = (
-        a.hive().unwrap().peers_json("A"),
-        b.hive().unwrap().peers_json("B"),
-    );
-    assert_ne!(ja["self"]["id"], jb["self"]["id"], "separate identities");
-    assert_eq!(ja["self"]["port"], 3001);
-    assert_eq!(jb["self"]["port"], 3002);
 }
 
 // Review C10: the key a setting names is looked up in the core's own environment snapshot, so two cores in one

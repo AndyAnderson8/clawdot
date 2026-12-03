@@ -427,18 +427,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [now, status, hive]
+                required: [now, status]
                 properties:
                   now: { type: integer, description: "Unix seconds." }
                   status:
                     oneOf:
                       - $ref: "#/components/schemas/Status"
                       - type: "null"
-                  hive:
-                    type: boolean
-                    description: |
-                      Whether this speaker looks for other speakers. When false, `GET /api/hive/peers` answers 404,
-                      so the page does not ask.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -1090,9 +1085,9 @@ paths:
         0 to 1000; empty means unknown, so the cap prices with built-in high prices, and 0 means free),
         `agent_max_rounds`, `agent_max_tool_calls`, `agent_deadline_secs`, `agent_tool_timeout_secs`,
         `plan_speech`, `progress_speech`, `notes`, `max_actions_per_day`, `max_costly_per_day`,
-        `dry_run`, `quiet_start`, `quiet_end`, and the optional realtime voice (REQ-RTV-008) `realtime_enabled`,
-        `realtime_url`, `realtime_model`, `realtime_voice`, `realtime_key_env`, `realtime_transcription_model`,
-        `realtime_usd_per_min_in`, `realtime_usd_per_min_out`, `realtime_max_session_secs`. Values that apply live take effect at once; the rest are listed
+        `dry_run`, `quiet_start`, `quiet_end`. A removed setting (such as `update_check`, or the `realtime_` settings
+        of the removed realtime voice) is accepted and ignored, so an export from an older version can be sent back as
+        it is. Values that apply live take effect at once; the rest are listed
         in `restart_needed`. If the running assistant could not apply them now, the answer carries a `note`.
       operationId: putSettings
       requestBody:
@@ -1268,39 +1263,6 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
-  /api/realtime/key:
-    put:
-      tags: [Settings]
-      summary: Keep the realtime voice key pasted on the page
-      description: |
-        Same rules as `/api/llm/key`, for the key of the realtime voice service. Stored on the device (write-only); it
-        wins over the environment variable and applies to the next session. The response never contains it.
-      operationId: setRealtimeKey
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [key]
-              additionalProperties: false
-              properties:
-                key: { type: string, writeOnly: true }
-      responses:
-        "200": { $ref: "#/components/responses/KeyHint" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "429": { $ref: "#/components/responses/RateLimited" }
-    delete:
-      tags: [Settings]
-      summary: Forget the stored realtime key
-      operationId: clearRealtimeKey
-      responses:
-        "200": { $ref: "#/components/responses/KeyHint" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "429": { $ref: "#/components/responses/RateLimited" }
   /api/voices:
     get:
       tags: [Settings]
@@ -1341,52 +1303,6 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/hive/peers:
-    get:
-      tags: [Status]
-      summary: This speaker's identity and the other speakers found on the network
-      description: |
-        Hive milestone H0 (see docs/guides/hive.md). Administrator only. `self.id` is the hex SHA-256 of the
-        speaker's Ed25519 public key; the private key never leaves the device. `peers` is what mDNS discovery
-        heard and is in memory only: it is advisory and unauthenticated, and entries expire when their records
-        run out or the peer says goodbye. `name` is the device name only if that peer chose to publish it,
-        otherwise an instance label. `404` when the build has no `hive` feature or `--hive-discovery` was not given.
-      operationId: getHivePeers
-      responses:
-        "200":
-          description: The identity and the peers.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [self, discovery, peers]
-                properties:
-                  self:
-                    type: object
-                    required: [id, name, public_key, port]
-                    properties:
-                      id: { type: string, description: "64 hex characters." }
-                      name: { type: string }
-                      public_key: { type: string, description: "Ed25519 public key, 64 hex characters." }
-                      port: { type: integer, description: "The portal port announced to others." }
-                  discovery:
-                    type: string
-                    enum: [off, native, avahi]
-                  peers:
-                    type: array
-                    items:
-                      type: object
-                      required: [id, name, address, port, last_seen_secs]
-                      properties:
-                        id: { type: string }
-                        name: { type: string }
-                        address: { type: string, description: "The address the announcement came from." }
-                        port: { type: integer }
-                        last_seen_secs: { type: integer, description: "Seconds since it last announced." }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "429": { $ref: "#/components/responses/RateLimited" }
   /api/audit:
     get:
       tags: [Activity]
@@ -1868,8 +1784,7 @@ components:
               description: |
                 What `spend_today` rests on, the weakest basis of anything counted today. `reported`: the
                 provider's own cost for every request. `priced`: some cost is the provider's token counts times
-                the prices the person set (`llm_usd_per_mtok_in`, `llm_usd_per_mtok_out`), or realtime audio time
-                at its rates. `estimated`: some cost uses the built-in prices (a price is not set) or tokens
+                the prices the person set (`llm_usd_per_mtok_in`, `llm_usd_per_mtok_out`). `estimated`: some cost uses the built-in prices (a price is not set) or tokens
                 counted from the size of the request and reply; the page should say "an estimate" and ask for
                 the prices. `none`: nothing today has cost anything yet.
             llm_usd_per_mtok_in: { type: [number, "null"], description: "The price set per million prompt tokens; null is unset." }
@@ -1894,13 +1809,6 @@ components:
           type: object
           properties:
             configured: { type: boolean }
-        realtime:
-          type: object
-          description: The optional realtime voice (REQ-RTV-011). No key, audio or transcript.
-          properties:
-            configured: { type: boolean, description: "A session can start: built in, turned on, addressed, keyed." }
-            active: { type: boolean, description: "A session is open." }
-            last_error: { type: [string, "null"], description: "The last failure as one plain line; null after a good session." }
         muted: { type: boolean }
         quiet_hours:
           type: object
@@ -2181,7 +2089,7 @@ components:
         live: { type: boolean, description: "Whether a change applies without a restart." }
         group:
           type: string
-          enum: [own, llm, speech, agent, policy, quiet, realtime]
+          enum: [own, llm, speech, agent, policy, quiet]
           description: "Settings of one group are applied together; `own` is outside every group."
         saved: { type: boolean }
         ignored: { type: boolean, description: "A saved value hidden by a command-line flag." }
@@ -2210,16 +2118,6 @@ components:
               description: |
                 The service the pasted key was checked against and kept for (REQ-CFG-082). The key is sent to that
                 service only; with another service saved it is not used. Not a secret.
-        realtime:
-          type: object
-          description: The optional realtime voice (REQ-RTV-008). Never the key.
-          properties:
-            configured: { type: boolean, description: "Built in, turned on, addressed and has a key." }
-            built: { type: boolean, description: "This build includes the `realtime` feature." }
-            provider: { type: string, examples: [openai] }
-            key_hint:
-              type: [string, "null"]
-              description: The first and last few characters of a key pasted into the portal. Never the key.
         speech:
           type: object
           description: The speech-service key, with the same rules as the language-model one.

@@ -1,6 +1,6 @@
 # ADR-0020: Realtime voice as an optional provider
 
-- **Status:** Proposed
+- **Status:** Withdrawn (2026-12-03): realtime voice was cut from scope by the maintainer on 2026-12-03; the feature was never used on the device. The code, the `realtime` feature and its settings are removed (spec 0001, REQ-RTV-001 to REQ-RTV-011, removed in 0.74). The record below is kept as it was.
 - **Date:** 2026-11-11
 - **Deciders:** Maintainer
 

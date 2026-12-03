@@ -2,8 +2,7 @@
 //! satellite, the keepalive tick, the wake word and the dialog's steps.
 
 use super::handshake::{handshake, reset_answer};
-use super::playback::{Audio, on_playback_done};
-use super::realtime::{rt_flush, rt_mic, rt_next, rt_start};
+use super::playback::on_playback_done;
 use super::reply::poll_reply;
 use super::settings::{Ask, RESET_ASK_EVERY, Settings};
 use super::state::{Env, Pending, SessionState, poll_stop, poll_synth, poll_work, recv_progress};
@@ -24,7 +23,7 @@ use tokio::sync::{Semaphore, mpsc};
 /// Run one satellite connection to completion.
 ///
 /// The session is a handshake followed by one event loop. The loop waits for the next event (a message from the
-/// satellite, a finished turn, a realtime event, a progress phrase, a stop check, an announcement or the
+/// satellite, a finished turn, a progress phrase, a stop check, an announcement or the
 /// keepalive tick), hands it to the function for that phase, and then runs the phases that follow every event:
 /// wake handling, progress speech, delivery of a finished turn, and the dialog's steps.
 ///
@@ -72,9 +71,6 @@ where
             done = poll_work(&mut st.work), if st.work.is_some() => {
                 st.on_turn_finished(done);
             }
-            ev = rt_next(&mut st.rt), if st.rt.is_some() => {
-                env.on_rt_event(&mut st, &mut wr, ev).await?;
-            }
             p = recv_progress(&mut st.progress_rx), if st.progress_rx.is_some() => {
                 match p {
                     Some(p) => st.progress_q.push_back(p),
@@ -101,10 +97,10 @@ where
             }
         }
 
+        // The wake word (or the action button): the dialog handles it.
         if pending.woke {
-            env.on_wake(&mut st, &mut wr, &mut pending).await?;
+            pending.steps.push(st.dialog.on_wake());
         }
-        st.end_realtime_when_muted();
         st.drop_stale_synthesis();
         env.play_progress(&mut st);
         env.deliver_finished(&mut st, &mut wr, &mut pending).await?;
@@ -185,13 +181,7 @@ where
             Message::Ping => send(wr, &Message::Pong).await?,
             Message::Wake(_) => pending.woke = true,
             Message::Button(b) if b.name == "action" => {
-                if st.rt.is_some() {
-                    // The action button ends a realtime session.
-                    rt_flush(wr, st.rt.as_mut(), &mut st.out.audio).await?;
-                    if let Some(r) = st.rt.as_mut() {
-                        r.mic = None;
-                    }
-                } else if (st.turn_cancel.is_some() && st.dialog.phase() == Phase::Thinking)
+                if (st.turn_cancel.is_some() && st.dialog.phase() == Phase::Thinking)
                     || st.reply.is_some()
                 {
                     // While a turn is running, or its reply is being made or spoken, the action button stops
@@ -229,7 +219,7 @@ where
         Ok(())
     }
 
-    /// Microphone audio goes to the realtime session if there is one, else to the dialog's endpointer.
+    /// Microphone audio goes to the dialog's endpointer.
     pub(super) async fn on_uplink_audio<W: AsyncWrite + Unpin>(
         &self,
         st: &mut SessionState,
@@ -250,8 +240,6 @@ where
                 )
                 .await?;
             }
-        } else if let Some(r) = st.rt.as_mut() {
-            rt_mic(r, payload);
         } else {
             pending
                 .steps
@@ -260,7 +248,7 @@ where
         Ok(())
     }
 
-    /// Phase: the keepalive tick (liveness, ping, dialog timers, idle realtime sessions).
+    /// Phase: the keepalive tick (liveness, ping, dialog timers).
     pub(super) async fn on_tick<W: AsyncWrite + Unpin>(
         &self,
         st: &mut SessionState,
@@ -275,39 +263,6 @@ where
             send(wr, &Message::Ping).await?;
         }
         pending.steps.push(st.dialog.tick(self.now_ms()));
-        // A session nobody is talking in ends, so the microphone does not stream (and cost) for nothing.
-        if let Some(r) = st.rt.as_mut()
-            && st.out.audio == Audio::Idle
-            && !r.streaming
-            && r.last_activity.elapsed() >= self.settings.rt_idle
-        {
-            r.mic = None;
-        }
-        Ok(())
-    }
-
-    /// Phase: the wake word (or the action button). In a realtime session it cuts in; otherwise a realtime
-    /// session starts if one is available and the speaker is quiet, else the dialog handles it.
-    pub(super) async fn on_wake<W: AsyncWrite + Unpin>(
-        &self,
-        st: &mut SessionState,
-        wr: &mut W,
-        pending: &mut Pending,
-    ) -> Result<(), String> {
-        if st.rt.is_some() {
-            // The wake word during a session is the user cutting in.
-            rt_flush(wr, st.rt.as_mut(), &mut st.out.audio).await?;
-        } else {
-            let quiet = st.is_quiet();
-            match rt_start(&self.settings, &self.speaker_id, quiet, st.rt_blocked_until) {
-                Some(live) => {
-                    send(wr, &Message::SetIndicator(Indicator::Listening)).await?;
-                    send(wr, &Message::StreamStart).await?;
-                    st.rt = Some(live);
-                }
-                None => pending.steps.push(st.dialog.on_wake()),
-            }
-        }
         Ok(())
     }
 

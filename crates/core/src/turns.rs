@@ -129,7 +129,7 @@ impl ToolReq {
         let result = assistant.call_tool(&self.name, &self.args).await;
         let effects = assistant.take_effects();
         let saved = assistant.take_save();
-        // A model told "timer set" says so at once (a realtime session speaks it as it arrives), so the result
+        // A model told "timer set" may say so at once, so the result
         // is held back until the change is on disk. That wait is in its own task: the loop does not stand
         // still for flash. If the change could not be saved, the result says so, so the model tells the person.
         match saved {
@@ -379,132 +379,6 @@ where
     }
 }
 
-/// Why a task ended, for the realtime sessions the loop also runs as tasks.
-#[derive(Debug)]
-pub struct Ended;
-
-#[derive(Debug)]
-enum Outcome {
-    Turn(Box<Finished>),
-    Other(Ended),
-}
-
-#[derive(Debug)]
-enum Running {
-    Turn(SpeakerId),
-    Other,
-}
-
-/// What a realtime voice session needs that the loop owned, taken when the session starts (ADR-0020).
-#[cfg(feature = "realtime")]
-pub struct RtKit {
-    /// The settings in force.
-    pub settings: crate::rtvoice::RtSettings,
-    /// The API key. Never printed.
-    pub key: Option<String>,
-    /// The persona, added to the engine's instructions.
-    pub persona: String,
-    /// The turn limits (the gate uses them for the model's function calls).
-    pub cfg: TurnConfig,
-    /// The daily counters (a handle on the loop's own): the audio cost is added to them as it runs.
-    pub usage: UsageTracker,
-    /// The HTTP tools.
-    pub http: Arc<HttpTools>,
-    /// The MCP tools.
-    pub mcp: Arc<McpClient>,
-    /// A read-only copy of the policy.
-    pub ext: Arc<Extensions>,
-    /// The built-in tools on offer now.
-    pub builtin: Vec<ToolSpec>,
-    /// Local day number at the start.
-    pub day: i64,
-    /// The assistant's clock.
-    pub clock: Arc<dyn crate::sched::Clock + Send + Sync>,
-    /// A fresh conversation: it holds the transcript and any held action in memory for the session only.
-    pub conv: Conversation,
-    /// The realtime handle, to record how the session ended.
-    pub rt: crate::rtvoice::Realtime,
-}
-
-#[cfg(feature = "realtime")]
-impl std::fmt::Debug for RtKit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RtKit").finish_non_exhaustive()
-    }
-}
-
-/// Run one realtime session to its end. The function calls its model makes go through the same gate as any
-/// turn; built-in tool calls are served by the loop (REQ-RTV-009, REQ-AST-027).
-#[cfg(feature = "realtime")]
-async fn run_realtime(kit: RtKit, job: crate::rtvoice::Job, tx: mpsc::Sender<ToolReq>) {
-    use crate::realtime::{Env, Io, serve::serve};
-    let RtKit {
-        settings,
-        key,
-        persona,
-        cfg,
-        mut usage,
-        http,
-        mcp,
-        ext,
-        builtin,
-        day,
-        clock,
-        mut conv,
-        rt,
-    } = kit;
-    let mut link = BuiltinLink {
-        specs: builtin,
-        tx,
-        effects: Vec::new(),
-    };
-    let now = move || (day, clock.now(), clock.monotonic_secs());
-    let io = Io {
-        mic: job.mic,
-        speaker: job.speaker,
-    };
-    let finish = {
-        let mut host = WithPolicy {
-            inner: &mut WithMcp {
-                inner: &mut WithHttp {
-                    inner: &mut link,
-                    http: &http,
-                },
-                mcp: &mcp,
-            },
-            ext: &ext,
-            mcp: &mcp,
-            scope: None,
-        };
-        let mut env = Env {
-            host: &mut host,
-            conv: &mut conv,
-            turn_cfg: &cfg,
-            usage: &mut usage,
-            clock: &now,
-        };
-        serve(&settings, key.as_deref(), &persona, io, &mut env).await
-    };
-    if let Some(e) = &finish.error {
-        crate::diag::error(&format!("realtime voice: {e}"));
-    }
-    rt.set_error(finish.error.clone());
-    let _ = job.done.send(crate::rtvoice::Done {
-        speak: finish.speak,
-        failed: finish.failed,
-        effects: link.take_effects(),
-    });
-}
-
-#[cfg(feature = "realtime")]
-impl Hub {
-    /// Run a realtime session beside the loop. The loop is told when it ends ([`Event::Other`]).
-    pub fn spawn_realtime(&mut self, kit: RtKit, job: crate::rtvoice::Job) {
-        let tx = self.tool_tx.clone();
-        self.spawn_other(run_realtime(kit, job, tx));
-    }
-}
-
 /// What the loop learns from the hub.
 #[derive(Debug)]
 pub enum Event {
@@ -512,8 +386,6 @@ pub enum Event {
     Tool(ToolReq),
     /// A turn is over.
     Turn(Box<Finished>),
-    /// A background task other than a turn is over (a realtime session).
-    Other(Ended),
     /// A turn's task died without answering; the speaker starts afresh.
     Lost(SpeakerId),
 }
@@ -534,8 +406,8 @@ pub struct Hub {
     speakers: Speakers<Request>,
     tool_tx: mpsc::Sender<ToolReq>,
     tool_rx: mpsc::Receiver<ToolReq>,
-    tasks: JoinSet<Outcome>,
-    running: HashMap<Id, Running>,
+    tasks: JoinSet<Box<Finished>>,
+    running: HashMap<Id, SpeakerId>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -611,20 +483,9 @@ impl Hub {
         let tx = self.tool_tx.clone();
         let id = speaker.clone();
         let handle = self.tasks.spawn(async move {
-            Outcome::Turn(Box::new(
-                run_one(kit, conv, speaker, line, ctl, origin, tx).await,
-            ))
+            Box::new(run_one(kit, conv, speaker, line, ctl, origin, tx).await)
         });
-        self.running.insert(handle.id(), Running::Turn(id));
-    }
-
-    /// Run any future beside the loop and report its end as [`Event::Other`].
-    pub fn spawn_other(&mut self, fut: impl std::future::Future<Output = ()> + Send + 'static) {
-        let handle = self.tasks.spawn(async move {
-            fut.await;
-            Outcome::Other(Ended)
-        });
-        self.running.insert(handle.id(), Running::Other);
+        self.running.insert(handle.id(), id);
     }
 
     /// The next thing that happened. Cancel safe: use it as one arm of the loop's `select!`.
@@ -634,18 +495,14 @@ impl Hub {
                 Some(req) = self.tool_rx.recv() => return Event::Tool(req),
                 done = self.tasks.join_next_with_id(), if !self.tasks.is_empty() => {
                     match done {
-                        Some(Ok((id, out))) => {
+                        Some(Ok((id, f))) => {
                             self.running.remove(&id);
-                            return match out {
-                                Outcome::Turn(f) => Event::Turn(f),
-                                Outcome::Other(e) => Event::Other(e),
-                            };
+                            return Event::Turn(f);
                         }
                         Some(Err(e)) => {
-                            if let Some(Running::Turn(speaker)) = self.running.remove(&e.id()) {
+                            if let Some(speaker) = self.running.remove(&e.id()) {
                                 return Event::Lost(speaker);
                             }
-                            return Event::Other(Ended);
                         }
                         None => {}
                     }

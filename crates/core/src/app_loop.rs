@@ -4,7 +4,7 @@
 //! the tick and the handle on the speaker task) and has one method per kind of event; all of the loop's
 //! behaviour is on it, split by concern: `turns` (a request becomes a turn, a turn ends, a reply is delivered),
 //! `portal` (changes asked for in the web UI) and `connections` (MCP connections made beside the loop).
-//! [`App::run`] only chooses which event is next. Turns, realtime sessions, speech and MCP connections are
+//! [`App::run`] only chooses which event is next. Turns, speech and MCP connections are
 //! tasks beside the loop; they report back through the sources, and nothing here waits for them. The start-up
 //! sequence that builds an `App` is in `startup`; `--voice-in` builds one with [`App::one_shot`] and drives the
 //! same methods without running the loop.
@@ -16,7 +16,6 @@
 
 use crate::app::{Core, Job};
 use crate::connects::Done;
-use crate::rtvoice;
 use crate::runtime::{Brain, SpeakerView};
 use crate::satellite::{Announcer, Ask};
 use crate::session::TurnCtl;
@@ -48,8 +47,6 @@ pub struct Sources {
     pub portal: mpsc::Receiver<Job>,
     /// Finished MCP connections.
     pub mcp: mpsc::Receiver<Done>,
-    /// Requests to start a realtime voice session.
-    pub realtime: mpsc::Receiver<rtvoice::Job>,
     /// Questions from satellites.
     pub asks: mpsc::Receiver<Ask>,
     /// Lines typed at the terminal; only listened to when `console` is set.
@@ -71,7 +68,6 @@ impl Sources {
         Self {
             portal: mpsc::channel(1).1,
             mcp: mpsc::channel(1).1,
-            realtime: mpsc::channel(1).1,
             asks: mpsc::channel(1).1,
             lines: mpsc::channel(1).1,
             console: false,
@@ -185,10 +181,6 @@ impl App {
                 line = self.sources.lines.recv(), if self.sources.console => {
                     self.on_console_line(line).await
                 }
-                Some(job) = self.sources.realtime.recv() => {
-                    self.on_realtime_job(job);
-                    Flow::Continue
-                }
                 Some(ask) = self.sources.asks.recv() => {
                     self.on_ask(ask);
                     Flow::Continue
@@ -214,7 +206,6 @@ impl App {
         let Some(line) = line else {
             self.drain().await;
             self.save_all();
-            self.leave_hive();
             return Flow::Exit;
         };
         if line.is_empty() {
@@ -222,7 +213,6 @@ impl App {
         }
         if crate::commands::is_quit(self.brain.assistant.lang(), &line) {
             self.save_all();
-            self.leave_hive();
             return Flow::Exit;
         }
         self.submit(Request {
@@ -247,11 +237,6 @@ impl App {
             ctl,
             origin: Origin::Ask(ask.reply),
         });
-    }
-
-    /// A speaker asked for a realtime voice session.
-    pub fn on_realtime_job(&mut self, job: rtvoice::Job) {
-        self.brain.start_realtime(job, &self.core, &mut self.hub);
     }
 
     /// Once a second: sweep stale conversations, publish the status, hand what is due to the speaker task.
@@ -287,7 +272,7 @@ impl App {
 
     /// The orderly stop for a signal: [`App::save_all`] with a bound on the wait. When the writes are not on disk
     /// by then the program leaves at once without running the destructors, since the writer's would wait for the
-    /// same disk, and says so. Otherwise the speaker leaves the hive, as on `quit`.
+    /// same disk, and says so.
     pub(crate) fn stop_on_signal(&self) {
         self.brain.save_usage();
         if !self.core.flush_within(crate::shutdown::FLUSH_LIMIT) {
@@ -296,17 +281,6 @@ impl App {
                 crate::shutdown::FLUSH_LIMIT.as_secs()
             );
             std::process::exit(0);
-        }
-        self.leave_hive();
-    }
-
-    /// Take the speaker off the network on an orderly stop (REQ-CFG-085): the hive's goodbye, and the Avahi service
-    /// file removed. It comes after the writes are on disk: removing the file is a write too, and a disk that did
-    /// not answer would hold it, so a stop that gave up on the disk leaves the file for the next start to replace.
-    fn leave_hive(&self) {
-        #[cfg(feature = "hive")]
-        if let Some(h) = self.core.hive() {
-            h.stop();
         }
     }
 }

@@ -366,11 +366,3 @@ pub(super) async fn stepped<H: ToolHost>(
     };
     user_turn(b, inputs, say).await
 }
-
-pub(super) fn call(id: &str, name: &str, args: &str) -> ToolCall {
-    ToolCall {
-        id: id.into(),
-        name: name.into(),
-        arguments: args.into(),
-    }
-}

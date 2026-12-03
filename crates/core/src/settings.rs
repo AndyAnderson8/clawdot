@@ -284,8 +284,6 @@ pub enum Group {
     Policy,
     /// The quiet hours window.
     Quiet,
-    /// Realtime voice.
-    Realtime,
 }
 
 impl Group {
@@ -299,7 +297,6 @@ impl Group {
             Self::Agent => "agent",
             Self::Policy => "policy",
             Self::Quiet => "quiet",
-            Self::Realtime => "realtime",
         }
     }
 }
@@ -382,14 +379,6 @@ const fn text_of(what: &'static str, max: usize) -> Check {
 const fn count(what: &'static str, lo: u64, hi: u64) -> Check {
     Check::Whole { what, lo, hi }
 }
-
-const PRICE_ERR: &str = "The price per minute of audio must be a number of dollars from 0 to 100.";
-
-const PRICE: Check = Check::Money {
-    lo: 0.0,
-    hi: 100.0,
-    err: PRICE_ERR,
-};
 
 /// The price of a million tokens of the language model, for the spend cap (REQ-AST-011).
 const TOKEN_PRICE: Check = Check::Money {
@@ -549,60 +538,6 @@ pub const FIELDS: &[Field] = &[
         Initial::None,
     )
     .in_group(Group::Quiet),
-    Field::live(
-        "realtime_enabled",
-        Check::Custom(realtime_enabled_value, Kind::Flag),
-        Initial::Bool(false),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_url",
-        Check::Custom(realtime_url_value, Kind::Url),
-        Initial::None,
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_model",
-        Check::Custom(realtime_model_value, Kind::Text { max_len: 100 }),
-        Initial::None,
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_voice",
-        text_of("The realtime voice", 64),
-        Initial::Str(crate::rtvoice::DEFAULT_VOICE),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_key_env",
-        Check::Custom(realtime_key_env_value, Kind::SecretName),
-        Initial::Str(crate::rtvoice::DEFAULT_KEY_ENV),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_transcription_model",
-        text_of("The transcription model", 100),
-        Initial::Str(crate::rtvoice::DEFAULT_TRANSCRIPTION),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_usd_per_min_in",
-        PRICE,
-        Initial::Number(crate::rtvoice::DEFAULT_USD_IN),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_usd_per_min_out",
-        PRICE,
-        Initial::Number(crate::rtvoice::DEFAULT_USD_OUT),
-    )
-    .in_group(Group::Realtime),
-    Field::live(
-        "realtime_max_session_secs",
-        count("Seconds per realtime conversation", 10, 3600),
-        Initial::Whole(crate::rtvoice::DEFAULT_MAX_SESSION_SECS),
-    )
-    .in_group(Group::Realtime),
 ];
 
 /// The row for `key`.
@@ -662,13 +597,23 @@ pub fn public_url_from_listen(listen: SocketAddr, machine: Option<&str>) -> (Str
 
 /// Settings that were removed. A file saved by an older version, or an export taken from one, may still hold one,
 /// and it is skipped quietly. (`board` was a choice of `auto` or `none` that nothing ever read; what a device is
-/// called and which parts it has now come from the `device` section of the configuration file. `update_check`
+/// called and which parts it has now come from the `device` section of the configuration file. The `realtime_`
+/// settings belonged to realtime voice, which was removed: REQ-RTV-001 to REQ-RTV-011, removed. `update_check`
 /// switched the in-portal updater, which was removed: the device is updated over SSH.)
-pub const RETIRED: [&str; 5] = [
+pub const RETIRED: [&str; 14] = [
     "max_requests_per_day",
     "board",
     "llm_fallback_model",
     "summary_model",
+    "realtime_enabled",
+    "realtime_url",
+    "realtime_model",
+    "realtime_voice",
+    "realtime_key_env",
+    "realtime_transcription_model",
+    "realtime_usd_per_min_in",
+    "realtime_usd_per_min_out",
+    "realtime_max_session_secs",
     "update_check",
 ];
 
@@ -814,40 +759,6 @@ fn llm_key_env_value(v: &Value, lk: &Lookup<'_>) -> Result<Value, String> {
     key_env_name(v, lk.env, "The key variable name", pasted)
 }
 
-fn realtime_key_env_value(v: &Value, lk: &Lookup<'_>) -> Result<Value, String> {
-    let pasted = lk.secrets.get(crate::secrets::REALTIME_KEY).is_some();
-    key_env_name(v, lk.env, "The realtime key variable name", pasted)
-}
-
-fn realtime_enabled_value(v: &Value, _: &Lookup<'_>) -> Result<Value, String> {
-    Ok(json!(v.as_bool().ok_or(
-        "Realtime voice must be on or off (true or false)."
-    )?))
-}
-
-fn realtime_url_value(v: &Value, _: &Lookup<'_>) -> Result<Value, String> {
-    let u = string(v, "The realtime voice address", 300)?;
-    if u.contains(char::is_whitespace) || !(u.starts_with("wss://") || u.starts_with("ws://")) {
-        return Err("The realtime voice address must start with wss:// (or ws:// on your own network), for example wss://api.openai.com/v1/realtime.".into());
-    }
-    // The same rule the session applies when it connects (REQ-SEC-001).
-    crate::netpolicy::check_realtime_url(&u)
-        .map_err(|e| format!("The realtime voice address is refused: {e}."))?;
-    Ok(json!(u))
-}
-
-fn realtime_model_value(v: &Value, _: &Lookup<'_>) -> Result<Value, String> {
-    let s = string(v, "The realtime model name", 100)?;
-    if s.is_empty()
-        || !s
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
-    {
-        return Err("The realtime model name can use only letters, digits, and - _ . :".into());
-    }
-    Ok(json!(s))
-}
-
 fn speech_provider_value(v: &Value, _: &Lookup<'_>) -> Result<Value, String> {
     let t = string(v, "The speech provider", 20)?;
     Ok(json!(crate::speech::Dialect::parse(&t)?.name()))
@@ -903,20 +814,6 @@ fn check(
         && eff.get("quiet_start").map(|(v, _)| v) == eff.get("quiet_end").map(|(v, _)| v)
     {
         return Err("Quiet hours cannot start and end at the same time. Use different times, or clear both.".into());
-    }
-    if has("realtime_url") != has("realtime_model") {
-        return Err(
-            "Set both the realtime voice address and the model name, or clear both.".into(),
-        );
-    }
-    if eff
-        .get("realtime_enabled")
-        .is_some_and(|(v, _)| v.as_bool() == Some(true))
-        && !has("realtime_url")
-    {
-        return Err(
-            "Realtime voice needs an address and a model name before it can be turned on.".into(),
-        );
     }
     // A provider with its own address (ElevenLabs, Deepgram) needs no `speech` section (REQ-VOI-021).
     let own_service = eff
@@ -1164,9 +1061,7 @@ impl SettingsState {
         }
         let before = std::mem::replace(&mut self.saved, saved);
         let eff = self.effective();
-        if let Err(e) = check(&eff, self.speech_configured)
-            .and_then(|()| self.check_realtime_change(patch, &eff))
-        {
+        if let Err(e) = check(&eff, self.speech_configured) {
             self.saved = before;
             return Err(e);
         }
@@ -1176,38 +1071,6 @@ impl SettingsState {
             self.saved = before;
             return Err(format!(
                 "Could not save the settings file: {e}. Check that the data directory is writable."
-            ));
-        }
-        Ok(())
-    }
-
-    /// Turning realtime voice on needs a build that has it and a key to use. Checked only when a change touches
-    /// a realtime setting, never at start-up, so a device whose service environment lacks the key still starts
-    /// (REQ-RTV-008).
-    fn check_realtime_change(
-        &self,
-        patch: &Map<String, Value>,
-        eff: &BTreeMap<&'static str, (Value, Source)>,
-    ) -> Result<(), String> {
-        if !patch
-            .keys()
-            .any(|k| field(k).is_some_and(|f| f.group == Group::Realtime))
-            || eff["realtime_enabled"].0.as_bool() != Some(true)
-        {
-            return Ok(());
-        }
-        if !crate::rtvoice::RtSettings::built() {
-            return Err("This build of ClawDot does not include realtime voice (it needs the `realtime` cargo feature), so it cannot be turned on.".into());
-        }
-        let key_env = eff["realtime_key_env"]
-            .0
-            .as_str()
-            .unwrap_or(crate::rtvoice::DEFAULT_KEY_ENV);
-        if self.secrets.get(crate::secrets::REALTIME_KEY).is_none()
-            && (self.env)(key_env).is_none_or(|v| v.is_empty())
-        {
-            return Err(format!(
-                "Realtime voice needs an API key. Set the environment variable {key_env} where ClawDot runs, restart ClawDot, then turn this on."
             ));
         }
         Ok(())
@@ -1242,10 +1105,6 @@ impl SettingsState {
         }
         let key_env = eff["llm_key_env"].0.as_str().unwrap_or("");
         let llm_url = eff["llm_url"].0.as_str().unwrap_or("");
-        let rt = {
-            let live = self.values_of(&eff).into_iter().collect::<Map<_, _>>();
-            crate::rtvoice::RtSettings::from_live(&live)
-        };
         let mut out = json!({
             "fields": fields,
             "restart_needed": restart,
@@ -1259,13 +1118,6 @@ impl SettingsState {
                 // service it was pasted for: it is used for that service only (REQ-CFG-082).
                 "key_hint": self.secrets.hint(crate::secrets::LLM_KEY),
                 "key_url": self.secrets.llm_key_url(),
-            },
-            // Never the key: whether realtime voice can run, the provider, and the masked end of a pasted key.
-            "realtime": {
-                "configured": rt.configured_with(&self.secrets, &*self.env),
-                "built": crate::rtvoice::RtSettings::built(),
-                "provider": crate::rtvoice::PROVIDER,
-                "key_hint": self.secrets.hint(crate::secrets::REALTIME_KEY),
             },
             // The speech service key follows the same rules: only a masked hint, never the key (REQ-VOI-023).
             "speech": {

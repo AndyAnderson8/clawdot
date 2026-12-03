@@ -343,7 +343,7 @@ impl UsageTracker {
     }
 
     /// Count one request that cost nothing we can know: it failed (a request the provider refused is not
-    /// billed), or it is a realtime session, whose audio is added by [`Self::add_cost`].
+    /// billed).
     pub fn record_request(&self, day: i64) {
         let mut c = self.cell();
         c.roll(day);
@@ -387,9 +387,9 @@ impl UsageTracker {
         }
     }
 
-    /// Add spend that is not a model request, such as the audio time of a realtime voice session
-    /// (REQ-RTV-004). The request count is not changed; the daily spend cap sees the cost. It is the
-    /// measured time at the configured rates, so it counts as priced.
+    /// Add spend that is not a model request, for the tests of the spend cap. The request count is not
+    /// changed; the daily spend cap sees the cost, which counts as priced.
+    #[cfg(test)]
     pub fn add_cost(&self, day: i64, usd: f64) {
         let mut c = self.cell();
         c.roll(day);

@@ -24,7 +24,6 @@ mod events;
 mod helpers;
 mod limits;
 mod notes_clarify;
-mod realtime;
 mod speech;
 
 use helpers::*;

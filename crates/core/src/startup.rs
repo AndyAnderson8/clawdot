@@ -1,6 +1,6 @@
 //! Start-up of the `clawdot` binary as one explicit sequence, [`start`]: the effective settings, the clock,
 //! the core and its stores, the management commands, the [`Brain`] and its conversation hub, a recorded
-//! utterance if asked for, the listening socket, the satellite servers and hive discovery,
+//! utterance if asked for, the listening socket and the satellite servers,
 //! ending in a running [`App`]. Each phase is a function below and fails with the message to print and the
 //! exit code. The order is part of the contract: nothing that reveals a token is printed before the socket
 //! is bound (REQ-CFG-015).
@@ -19,7 +19,6 @@ use crate::http::{ServeOptions, serve};
 use crate::httptools::HttpTools;
 use crate::mcp::McpClient;
 use crate::notes::NoteStore;
-use crate::rtvoice::{Realtime, RtSettings};
 use crate::runtime::{Brain, build_llm, settings_extra, zone_for};
 use crate::satellite::{self, Ask};
 use crate::sched::{Clock, Scheduler, SystemClock, Zone};
@@ -65,12 +64,11 @@ struct Running {
     core: Arc<Core>,
     applied: serde_json::Map<String, serde_json::Value>,
     mcp_rx: mpsc::Receiver<crate::connects::Done>,
-    realtime_rx: mpsc::Receiver<crate::rtvoice::Job>,
 }
 
 /// Run the start-up sequence for what the command line and the configuration file said: resolve the settings,
 /// then clock, core, management commands, brain, a recorded utterance if asked for, the bound socket,
-/// satellites, hive, the admin announcement and the server. Everything after the first step reads the
+/// satellites, the admin announcement and the server. Everything after the first step reads the
 /// [`Resolved`] values and changes none of them.
 pub async fn start(cli: Cli, file: Config, env: Env) -> Result<Started, Failure> {
     let (resolved, settings, warnings) = resolve(cli, file, &env).map_err(|e| fail(2, e))?;
@@ -104,17 +102,9 @@ pub async fn start(cli: Cli, file: Config, env: Env) -> Result<Started, Failure>
     // Satellites (speakers) connect here; their questions come back to the loop through `asks`.
     let (ask_tx, asks) = mpsc::channel::<Ask>(8);
     let announcer = satellite::Announcer::default();
-    start_satellites(
-        r,
-        &running.core,
-        running.brain.realtime(),
-        &announcer,
-        &ask_tx,
-    )
-    .await
-    .map_err(|e| fail(1, e))?;
-    #[cfg(feature = "hive")]
-    start_hive(r, &running.core);
+    start_satellites(r, &running.core, &announcer, &ask_tx)
+        .await
+        .map_err(|e| fail(1, e))?;
 
     running.core.set_listen_ip(r.listen.ip());
     announce_admin(&running.core, &public);
@@ -155,7 +145,6 @@ fn assemble_app(
     let sources = Sources {
         portal: running.core.attach_portal(),
         mcp: running.mcp_rx,
-        realtime: running.realtime_rx,
         asks,
         lines,
         console: r.console,
@@ -249,7 +238,6 @@ async fn build_running(
     core: Arc<Core>,
 ) -> Result<Running, Failure> {
     let (mut brain, hub) = build_brain(r, &settings.live_values(), zone, clock, &core).await?;
-    let realtime_rx = brain.attach_realtime();
     let mcp_rx = brain.attach_connects().ok_or_else(|| {
         fail(
             1,
@@ -274,7 +262,6 @@ async fn build_running(
         core,
         applied,
         mcp_rx,
-        realtime_rx,
     })
 }
 
@@ -411,25 +398,9 @@ pub async fn build_brain(
         agent: r.agent.clone(),
         hardware: crate::hardware::detected().clone().with_device(&r.device),
         voice_configured: r.speech.url.is_some() && r.speech.tts_model.is_some(),
-        rt: build_realtime(live, core),
         connects: tools.connects,
     };
     Ok((brain, hub))
-}
-
-/// The realtime voice settings from the live values, with an error noted when it is on but not built in.
-fn build_realtime(live: &serde_json::Map<String, serde_json::Value>, core: &Core) -> Realtime {
-    let rt = Realtime::with_env_and_secrets(
-        RtSettings::from_live(live),
-        core.env().lookup(),
-        core.secrets().clone(),
-    );
-    if rt.settings().enabled && !RtSettings::built() {
-        rt.set_error(Some(
-            "Realtime voice is turned on, but this build of ClawDot does not include it.".into(),
-        ));
-    }
-    rt
 }
 
 /// Open the audit log and the notes, hand them to the core, and return the handles every conversation shares.
@@ -562,11 +533,10 @@ fn make_hub(persona: &str, audit: Arc<AuditLog>, notes: Arc<NoteStore>) -> Hub {
 }
 
 /// What every kind of satellite shares: the speech to text and text to speech clients (registered for the
-/// portal's status), and the settings that carry the announcer, the realtime voice and the follow-up window.
+/// portal's status), and the settings that carry the announcer and the follow-up window.
 fn satellite_parts(
     r: &Resolved,
     core: &Core,
-    rt: &Realtime,
     announcer: &satellite::Announcer,
 ) -> Result<
     (
@@ -580,7 +550,6 @@ fn satellite_parts(
         build_registered_speech(&r.speech, core.secrets(), core.env(), core.speech_handles())?;
     let mut settings = satellite::Settings {
         announcer: announcer.clone(),
-        realtime: Some(rt.clone()),
         lang: crate::lang::DEFAULT,
         ..satellite::Settings::default()
     };
@@ -596,7 +565,6 @@ fn satellite_parts(
 pub async fn start_satellites(
     r: &Resolved,
     core: &Arc<Core>,
-    rt: &Realtime,
     announcer: &satellite::Announcer,
     ask_tx: &mpsc::Sender<Ask>,
 ) -> Result<(), String> {
@@ -604,7 +572,7 @@ pub async fn start_satellites(
         let addr: SocketAddr = listen
             .parse()
             .map_err(|e| format!("satellite.listen: {e}"))?;
-        let (stt, tts, mut settings) = satellite_parts(r, core, rt, announcer)?;
+        let (stt, tts, mut settings) = satellite_parts(r, core, announcer)?;
         if let Some(var) = &r.satellite.token_env {
             let token = core.env().get(var).unwrap_or_default();
             if token.is_empty() {
@@ -646,36 +614,8 @@ pub async fn start_satellites(
     // ESPHome voice satellites (optional feature; spec 0004) share the satellite pipeline and announcer.
     #[cfg(feature = "esphome-satellite")]
     if !r.esphome.is_empty() {
-        let (stt, tts, settings) = satellite_parts(r, core, rt, announcer)?;
+        let (stt, tts, settings) = satellite_parts(r, core, announcer)?;
         crate::esphome::start(&r.esphome, core.env(), stt, tts, ask_tx.clone(), settings).await?;
     }
     Ok(())
-}
-
-/// Hive milestone H0: identity and discovery. A failure is reported and the speaker carries on without it.
-#[cfg(feature = "hive")]
-pub fn start_hive(r: &Resolved, core: &Core) {
-    if let Some(mode) = r.hive.clone() {
-        let opts = crate::hive::Options {
-            mode,
-            port: r.listen.port(),
-            addr: match r.listen.ip() {
-                std::net::IpAddr::V4(a) if !a.is_unspecified() => Some(a),
-                _ => None,
-            },
-            publish_name: r.hive_publish_name,
-            name: core
-                .setting("device_name")
-                .as_str()
-                .unwrap_or("ClawDot")
-                .to_owned(),
-        };
-        let started = crate::hive::start(&r.data_dir, &opts);
-        if let Some(e) = started.problem {
-            eprintln!("clawdot: hive: {e}");
-        }
-        if let Some(h) = started.hive {
-            core.set_hive(h);
-        }
-    }
 }

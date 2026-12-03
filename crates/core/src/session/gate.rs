@@ -3,13 +3,11 @@
 //! asking the user, releasing it only on the user's own yes, the taint rule, dry-run and the daily caps, the
 //! audit record, the turn limits and cancel.
 //!
-//! A turn takes its calls from a model and hands them to [`Turn::dispatch`]. The realtime voice path
-//! (REQ-RTV-003) has a model of its own that makes the function calls, so it calls the same gate directly
-//! ([`run_proposed_calls`], [`answer_held_action`]) and no second model request is made on its behalf.
+//! A turn takes its calls from a model and hands them to [`Turn::dispatch`].
 
 use super::*;
 use crate::audit::{Act, Gate, TurnLog, decision};
-use crate::llm::{ChatRequest, Completion, LlmError, Message, ToolCall, ToolSpec};
+use crate::llm::{Completion, Message, ToolCall, ToolSpec};
 use crate::notes;
 use crate::sched::Ts;
 use crate::usage::UsageTracker;
@@ -106,17 +104,6 @@ const PROPOSE: Kept = Kept {
 /// Take the result out of a turn that is ending, leaving a blank one behind.
 fn take(result: &mut TurnResult) -> TurnResult {
     std::mem::take(result)
-}
-
-/// A model that is never asked: the gate needs a backend type only for the summaries of long results, and a
-/// caller that turns those off (the realtime path) has none.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct NoModel;
-
-impl ChatBackend for NoModel {
-    async fn complete(&self, _req: &ChatRequest) -> Result<Completion, LlmError> {
-        Err(LlmError::Transport("no model on this path".into()))
-    }
 }
 
 /// Add the words that open a turn to the history. The user's own are told to the host and added as they are.
@@ -221,67 +208,4 @@ impl<B> Batch<'_, B> {
     fn spec(&self, name: &str) -> Option<&ToolSpec> {
         self.tools.iter().find(|t| t.name == name)
     }
-}
-
-/// The common opening of the two realtime entry points: a voice turn for a model outside the turn loop
-/// (REQ-RTV-003), with the summaries of long results off. Without `calls`, the words are read as the answer
-/// to a question about forgetting notes or to a held action, and the turn ends there. With `calls`, the
-/// words are not read as an answer; the calls are run, and a held action stays held (REQ-SEC-011).
-async fn voice_turn<H: ToolHost>(
-    inputs: TurnInputs<'_, H>,
-    user_text: &str,
-    calls: Option<&[ToolCall]>,
-) -> TurnResult {
-    let ctl = TurnCtl::default();
-    let cfg = TurnConfig {
-        summarize_over: 0,
-        ..inputs.cfg.clone()
-    };
-    let inputs = TurnInputs {
-        cfg: &cfg,
-        ..inputs
-    };
-    let mut t = Turn::begin(&ctl, Trigger::User, "voice", inputs, user_text);
-    if calls.is_some() {
-        // A model's calls are never an answer. `user_text` here only names the turn (it scopes the tools),
-        // and may be the words of an earlier utterance, so it must not be read as a yes or a no. A held
-        // action stays until the user's own words answer it (`answer_held_action`) or its window ends.
-        t.drop_held_if_stale();
-    } else if let Some(r) = t.answer_first(user_text).await {
-        return r;
-    }
-    if let Some(calls) = calls {
-        let mut tools = offered(&*t.host, &t.cfg);
-        tools.extend(pseudo_tools(t.conv, t.by_user));
-        // The calls enter the history as a model reply would have put them, so every call has its result.
-        t.conv
-            .history
-            .push(Message::assistant_calls(String::new(), calls.to_vec()));
-        let d = t.dispatch(None::<&NoModel>, calls, &tools, true).await;
-        if let Some(r) = t.settle(d) {
-            return r;
-        }
-    }
-    t.close_after_calls()
-}
-
-/// Run calls that a model outside the turn loop proposed (the realtime voice model, REQ-RTV-003) through
-/// the gate exactly as a turn's own calls: tier, hold, taint, dry-run, caps, audit, limits. No model request
-/// is made and none is counted. `inputs.cfg` is used as given, with the summaries of long results off.
-pub async fn run_proposed_calls<H: ToolHost>(
-    inputs: TurnInputs<'_, H>,
-    user_text: &str,
-    calls: &[ToolCall],
-) -> TurnResult {
-    voice_turn(inputs, user_text, Some(calls)).await
-}
-
-/// Read the user's own words as the answer to a held action (REQ-SEC-011) for a caller whose model is not
-/// ours (the realtime voice): a yes runs the stored action, a no or anything else drops it. Nothing is sent
-/// to any model. When nothing was held, the result is the plain "Done." that closes any turn without calls.
-pub async fn answer_held_action<H: ToolHost>(
-    inputs: TurnInputs<'_, H>,
-    user_text: &str,
-) -> TurnResult {
-    voice_turn(inputs, user_text, None).await
 }
