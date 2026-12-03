@@ -3,4 +3,4 @@
 # Its own dependencies (aiohttp and friends) are resolved by pip; for a hash-pinned install generate
 #   pip-compile --generate-hashes requirements-discord.txt
 # on your own machine and deploy that file.
-discord.py==2.7.0
+discord.py==2.7.1
