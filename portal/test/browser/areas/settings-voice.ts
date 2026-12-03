@@ -160,14 +160,20 @@ export async function settingsVoice(c: Ctx): Promise<void> {
         true,
         "no backup or summary model to set",
       );
-      // The key: shown only as its first and last few characters, replaced by pasting another, checked before it is kept.
-      await T(`set('#provider', 'openrouter')`);
+      // The key: shown only as its first and last few characters, for the service it was kept for.
       await b.until(`!!T.q('#keyhint')`, "the saved key is shown");
       await eq(`T.text('#keyhint')`, "sk-or-…c9f2", "as its ends only");
-      await b.ev(`window.__answer = () => true`);
-      await T(`click('#keyremove')`);
-      await b.until(`!!T.q('#apikey')`, "removed: a box to paste a key appears");
-      await eq(`T.q('#f-llm_model').disabled`, true, "and the models wait for a key");
+      // Another provider, chosen but not saved: the key kept for the saved one is not offered to it (REQ-CFG-082).
+      const asked = mock.log.length;
+      await T(`set('#provider', 'openrouter')`);
+      await b.until(`!!T.q('#apikey') && !T.q('#keyhint')`, "a box to paste this provider's key");
+      await eq(`T.q('#f-llm_model').disabled`, true, "and the models wait for its key");
+      assert.ok(
+        !mock.log
+          .slice(asked)
+          .some((l) => l.method === "POST" && l.path === "/api/models" && !(l.body as { key?: string }).key),
+        "the device is never asked to send the other provider's key",
+      );
       await T(`set('#apikey', 'nope')`);
       await T(`click('#keycheck')`);
       await b.until(
@@ -185,9 +191,22 @@ export async function settingsVoice(c: Ctx): Promise<void> {
         `document.getElementById('apikey').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`,
       );
       await b.until(`T.text('#keyhint') === 'sk-or-…1234'`, "Enter checks it, keeps it, and shows only its ends");
+      assert.ok(
+        mock.log.some(
+          (l) =>
+            l.method === "PUT" &&
+            l.path === "/api/llm/key" &&
+            (l.body as { url?: string }).url === "https://openrouter.ai/api/v1",
+        ),
+        "kept for the provider it was checked with",
+      );
+      await eq(`T.text('#keymsg').includes('save to switch to OpenRouter')`, true, "and saving switches to it");
       await b.until(`!T.q('#f-llm_model').disabled`, "and the models can be chosen");
       await eq(`T.all('#f-llm_model option').length >= 3`, true, "from the list the provider gave");
       await eq(`document.body.innerText.includes('abcdefghijklmnop')`, false, "the page never shows the key itself");
+      await b.ev(`window.__answer = () => true`);
+      await T(`click('#keyremove')`);
+      await b.until(`!!T.q('#apikey')`, "removed: a box to paste a key appears");
       // The Settings tabs wrap instead of scrolling.
       await eq(`getComputedStyle(T.q('.tabs')).overflowX`, "visible", "no scrollbar on the tab strip");
     },

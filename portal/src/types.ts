@@ -1,5 +1,6 @@
 // Shapes of the JSON the device sends. Only the fields the portal reads are listed.
 
+import type { KeyState } from "./providers.ts";
 export type AuthMode = "setup" | "password" | "open";
 
 export interface AuthState {
@@ -195,7 +196,7 @@ export interface SettingField {
 export interface Settings {
   fields: Record<string, SettingField>;
   restart_needed?: string[];
-  llm?: { key_present?: boolean; key_hint?: string | null };
+  llm?: KeyState;
   /** The speech service's key: whether one is in place, and the masked end of a pasted one. Never the key. */
   speech?: { key_present?: boolean; key_hint?: string | null };
   /** Realtime voice: whether it can run, whether this build has it, and the masked end of a pasted key. */

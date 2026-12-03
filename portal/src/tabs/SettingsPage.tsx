@@ -10,7 +10,7 @@ import { Sources } from "./Connections.tsx";
 import { Notes } from "./Notes.tsx";
 import { Group } from "./Settings.tsx";
 import { Field, useBusy } from "../parts.tsx";
-import { PROVIDERS, providerFor } from "../providers.ts";
+import { hintFor, PROVIDERS, providerFor, sameService } from "../providers.ts";
 import { TestSpeaker } from "./TestSpeaker.tsx";
 import { FeaturesSection } from "./Features.tsx";
 import { Skills } from "./Skills.tsx";
@@ -88,8 +88,11 @@ function KeyRow(props: {
   const [msg, setMsg] = useState("");
   const [bad, setBad] = useState(false);
   if (!prov) return null;
-  const hint = s.llm?.key_hint ?? "";
-  const fromEnv = !hint && s.llm?.key_present === true;
+  // The key is kept for one service; it is shown, and used, only while that service is the one chosen.
+  const savedUrl = String(s.fields["llm_url"]?.value ?? "");
+  const unsaved = !sameService(savedUrl, url);
+  const hint = hintFor(s.llm, url);
+  const fromEnv = !hint && !unsaved && s.llm?.key_present === true;
   // What the device now holds is read back from it, and kept with the settings (not among this form's values):
   // the form is not rebuilt, so a provider or model chosen but not yet saved stays as it is.
   const keyChanged = async () => {
@@ -109,13 +112,19 @@ function KeyRow(props: {
       try {
         // The service is asked first, so a key that does not work is never kept.
         const r = await api<{ models: string[] }>("POST", "/api/models", { url, key });
-        await api<{ hint: string | null }>("PUT", "/api/llm/key", { key });
+        // Kept for this service only. A service that is not saved yet gets it once Save switches to it; until then the
+        // assistant goes on as it was.
+        await api<{ hint: string | null }>("PUT", "/api/llm/key", { key, url });
         await keyChanged();
         setTyped("");
         setReplacing(false);
         setBad(false);
         setMsg(
-          "Key accepted. " + r.models.length + (r.models.length === 1 ? " model is" : " models are") + " available.",
+          "Key accepted. " +
+            r.models.length +
+            (r.models.length === 1 ? " model is" : " models are") +
+            " available." +
+            (unsaved ? " Choose one and save to switch to " + prov.name + "." : ""),
         );
       } catch (x) {
         setBad(true);
@@ -226,6 +235,8 @@ function Assistant(props: { s: SettingsData }): JSX.Element {
                         ...vals,
                         llm_url: p.id === "custom" ? "https://" : p.url,
                         llm_model: p.id === "custom" ? "" : p.model,
+                        // The variable that usually holds this service's key; under Custom the person names it.
+                        ...(p.keyEnv ? { llm_key_env: p.keyEnv } : {}),
                       });
                     }}
                   >
@@ -473,7 +484,7 @@ function Notifications(props: { s: SettingsData }): JSX.Element {
         specs={[
           {
             key: "listen",
-            hint: "Where ClawDot serves this page and listens for webhooks. For example 0.0.0.0:3335 lets your whole network reach it.",
+            hint: "Where ClawDot serves this page and listens for webhooks. For example 0.0.0.0:3335 lets your whole network reach it. On an Echo Dot, a port other than 3335 must also be set as CLAWDOT_PORT in /data/clawdot/env, or its firewall keeps the page closed.",
           },
           {
             key: "public_url",
