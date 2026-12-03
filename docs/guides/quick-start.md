@@ -36,10 +36,10 @@ Voice needs a speech service in the configuration file ([local speech](local-spe
 
 ## 5. Make it yours
 
-- **Features** switches abilities on or off: remember things, say the plan first, say what it is doing, check for updates, practice mode.
+- **Features** switches abilities on or off: remember things, say the plan first, say what it is doing, practice mode.
 - **Clock** sets timers, alarms and reminders, or you can just ask.
 - **Settings, Inputs** lets other programs send events the speaker reads out; **Tools** and **Skills** teach it new things.
 
 ## Keeping it up to date
 
-ClawDot looks for a newer version about once a day and shows it on Home. Settings, About, Updates shows what is new and installs it when you confirm ([updates](updates.md)). Settings, About also saves your settings as a file to move to another device.
+ClawDot does not update itself. On an Echo Dot a new build is copied over SSH ([dot-ssh](dot-ssh.md)); on a PC or Pi, replace the program and start it again. Settings, About shows the running version and saves your settings as a file to move to another device.

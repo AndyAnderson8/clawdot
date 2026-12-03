@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 
 const STOP: &str = r#"{"session_id":"s1","cwd":"/home/dev/clawdot","hook_event_name":"Stop","last_assistant_message":"Done."}"#;
 
-// The updater runs `--version` on a new program and requires the release version in the text (REQ-UPD-007); the
-// commit follows it.
+// `--version` gives the release version, then the commit (what `scripts/dev/dot-push.sh` and a person read).
 #[test]
 fn version_prints_the_release_version_then_the_commit() {
     let out = Command::new(env!("CARGO_BIN_EXE_clawdot"))
@@ -486,6 +485,60 @@ fn a_bad_config_file_stops_startup_and_names_the_problem() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("listn"), "got: {err}");
+}
+
+// REQ-UPD-001, REQ-UPD-010 (removed): an install that the updater ran on keeps starting. The configuration file's
+// `updates` section costs one warning line; the saved `update_check` setting and the updater's leftover files in
+// the data directory are ignored without a word.
+#[test]
+fn an_install_from_before_the_updater_was_removed_still_starts() {
+    let dir = TempDir::new("old-updater");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("settings.json"),
+        r#"{"schema":1,"data":{"update_check":false,"device_name":"Den"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        data.join("update.json"),
+        r#"{"schema":1,"data":{"checked":1,"latest":{"version":"9.9.9"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(data.join("update-pending"), "0.1.0\n").unwrap();
+    let config = dir.join("clawdot.json");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"data_dir": {:?}, "updates": {{"check": true, "url": "https://example.com/releases", "public_key": "00"}}}}"#,
+            data.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let (server, port) = Server::start_free(
+        &[
+            "--no-console",
+            "--listen",
+            "127.0.0.1:{port}",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+        false,
+    );
+    server.wait_listening();
+    let (s, b) = http(port, "GET", "/healthz", "", "");
+    assert_eq!(s, 200, "{b}");
+    let err = server.err.lock().unwrap().clone();
+    let about_updates: Vec<&str> = err.lines().filter(|l| l.contains("update")).collect();
+    assert_eq!(
+        about_updates,
+        ["clawdot: warning: `updates` in the configuration file is retired and ignored; remove it"],
+        "{err}"
+    );
+    assert!(
+        data.join("update.json").exists(),
+        "the leftover file is left alone"
+    );
 }
 
 #[test]

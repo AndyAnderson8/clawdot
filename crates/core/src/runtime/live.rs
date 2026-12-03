@@ -73,10 +73,6 @@ const APPLIERS: &[Applier] = &[
         apply: speech,
     },
     Applier {
-        reads: Reads::Keys(&["update_check"]),
-        apply: update_check,
-    },
-    Applier {
         reads: Reads::Keys(&["notes"]),
         apply: notes,
     },
@@ -154,21 +150,6 @@ fn agent(brain: &mut Brain, _core: &Core, live: &Map) {
 fn speech(_brain: &mut Brain, core: &Core, live: &Map) {
     core.speech_handles().apply(live);
 }
-
-#[cfg(feature = "tls")]
-fn update_check(_brain: &mut Brain, core: &Core, live: &Map) {
-    if let Some(u) = core.updater() {
-        u.set_enabled(
-            live.get("update_check")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
-        );
-    }
-}
-
-/// A build without `tls` has no update check, so there is nothing to switch.
-#[cfg(not(feature = "tls"))]
-fn update_check(_brain: &mut Brain, _core: &Core, _live: &Map) {}
 
 fn notes(_brain: &mut Brain, core: &Core, live: &Map) {
     if let Some(n) = core.notes() {

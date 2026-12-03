@@ -3,7 +3,7 @@
 //! This file holds the route table ([`ROUTES`]) and the dispatcher ([`handle`]); the handlers are in `ui/` by area:
 //! `auth`, `endpoints`, `status` (overview, logs, diagnostics, audit), `tools` (tools, connections, skills), `notes`,
 //! `settings`, `models` (the model list and the LLM key), `speech` (voices, the test phrase, the speech
-//! key), `schedule`, `update` and `page`, with the shared reply and body helpers in `common`.
+//! key), `schedule` and `page`, with the shared reply and body helpers in `common`.
 //!
 //! * `GET /` and `GET /ui`: one static page. No external assets, works on a phone, built from `portal/` (Preact
 //!   and TypeScript, bundled into the one file). It holds no data, so it needs no credentials; everything it
@@ -60,7 +60,6 @@ use self::tools::{
     connection_accept, connection_add, connection_enable, connection_test, ext, skill_action,
     skill_add, tool_add, tool_enable, tool_tier,
 };
-use self::update::{update_apply, update_check, update_status};
 
 mod auth;
 mod bodies;
@@ -74,7 +73,6 @@ mod settings;
 mod speech;
 mod status;
 mod tools;
-mod update;
 
 #[cfg(test)]
 mod key_scope_tests;
@@ -132,9 +130,6 @@ enum Id {
     SpeechKeySet,
     SpeechKeyClear,
     Voices,
-    UpdateStatus,
-    UpdateCheck,
-    UpdateApply,
     About,
     ScheduleList,
     ScheduleAdd,
@@ -236,9 +231,6 @@ const ROUTES: &[Route] = &[
     r("PUT", "/api/speech/key", SignedIn, Id::SpeechKeySet),
     r("DELETE", "/api/speech/key", SignedIn, Id::SpeechKeyClear),
     r("GET", "/api/voices", SignedIn, Id::Voices),
-    r("GET", "/api/update", SignedIn, Id::UpdateStatus),
-    r("POST", "/api/update/check", SignedIn, Id::UpdateCheck),
-    r("POST", "/api/update/apply", SignedIn, Id::UpdateApply),
     r("GET", "/api/about", SignedIn, Id::About),
     r("GET", "/api/schedule", SignedIn, Id::ScheduleList),
     r("POST", "/api/schedule", SignedIn, Id::ScheduleAdd),
@@ -366,9 +358,6 @@ pub(crate) async fn handle(
         Id::SpeechKeySet => speech_key_set(core, body).await,
         Id::SpeechKeyClear => speech_key_clear(core),
         Id::Voices => voices(core).await,
-        Id::UpdateStatus => update_status(core),
-        Id::UpdateCheck => update_check(core).await,
-        Id::UpdateApply => update_apply(core, body).await,
         Id::About => json_reply(
             StatusCode::OK,
             &json!({ "version": env!("CARGO_PKG_VERSION"), "build": crate::diag::build_info(), "changelog": CHANGELOG }),

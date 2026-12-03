@@ -3,9 +3,7 @@
 
 use crate::audit::ActionPolicy;
 use crate::cli::Cli;
-use crate::config::{
-    AgentConfig, Config, DeviceConfig, SatelliteConfig, SpeechConfig, UpdatesConfig,
-};
+use crate::config::{AgentConfig, Config, DeviceConfig, SatelliteConfig, SpeechConfig};
 use crate::env::Env;
 #[cfg(feature = "esphome-satellite")]
 use crate::esphome_cfg::EsphomeConfig;
@@ -66,7 +64,6 @@ const FILE_KEYS: &[FileKey] = &[
     key("plan_speech", "/agent/plan_speech"),
     key("progress_speech", "/agent/progress_speech"),
     key("notes", "/agent/notes"),
-    key("update_check", "/updates/check"),
     key("max_actions_per_day", "/limits/max_actions_per_day"),
     key("max_costly_per_day", "/limits/max_costly_per_day"),
     key("dry_run", "/limits/dry_run"),
@@ -84,7 +81,6 @@ fn settings_view(c: &Config) -> serde_json::Value {
         "limits": c.limits,
         "agent": c.agent,
         "speech": c.speech,
-        "updates": c.updates,
     })
 }
 
@@ -137,7 +133,6 @@ pub struct Resolved {
     pub mcp: Vec<ServerDef>,
     pub stations: Vec<Station>,
     pub satellite: SatelliteConfig,
-    pub updates: UpdatesConfig,
     /// What the device is called and which parts it has that cannot be seen (the `device` section).
     pub device: DeviceConfig,
     #[cfg(feature = "esphome-satellite")]
@@ -166,6 +161,7 @@ fn retired_key_warnings(c: &Config) -> Vec<String> {
         ),
         ("voice.realtime", c.voice.realtime.is_some()),
         ("hive", c.hive.is_some()),
+        ("updates", c.updates.is_some()),
     ];
     present
         .into_iter()
@@ -290,7 +286,6 @@ pub fn resolve(
         mcp: file.mcp,
         stations: file.stations,
         satellite: file.satellite,
-        updates: file.updates,
         device: file.device,
         #[cfg(feature = "esphome-satellite")]
         esphome: file.esphome,
@@ -402,13 +397,22 @@ mod tests {
         let one = run(r#"{"limits": {"max_requests_per_day": 5}}"#);
         assert_eq!(one.len(), 1);
         assert!(one[0].contains("limits.max_requests_per_day"));
+        // REQ-UPD-010 (removed): the updater's whole section, whatever it holds, is one line.
+        let updates = run(
+            r#"{"updates": {"check": false, "url": "https://example.com/releases", "public_key": "00", "more": 1}}"#,
+        );
+        assert_eq!(
+            updates,
+            ["warning: `updates` in the configuration file is retired and ignored; remove it"]
+        );
     }
 
-    // REQ-CFG-088, REQ-RTV-008 (both removed): an install set up for the hive or realtime voice still starts. Its
-    // configuration file, command line, saved settings and stored keys keep what those features used; each retired
-    // part of the file and each retired flag gets one warning, and the saved settings and keys load quietly.
+    // REQ-CFG-088, REQ-RTV-008 (both removed) and the removed updater: an install set up for the hive, realtime
+    // voice and in-portal updates still starts. Its configuration file, command line, saved settings and stored keys
+    // keep what those features used; each retired part of the file and each retired flag gets one warning, and the
+    // saved settings and keys load quietly.
     #[test]
-    fn an_install_set_up_for_the_hive_and_realtime_voice_still_starts() {
+    fn an_install_set_up_for_the_removed_features_still_starts() {
         use crate::store::JsonStore;
         let dir = TempDir::new("seed-removed-features");
         let mut saved = serde_json::Map::new();
@@ -419,6 +423,7 @@ mod tests {
         );
         saved.insert("realtime_model".into(), "gpt-realtime".into());
         saved.insert("realtime_max_session_secs".into(), 120.into());
+        saved.insert("update_check".into(), false.into());
         saved.insert("zone".into(), "Europe/Berlin".into());
         JsonStore::new(dir.0.join("settings.json"), settings::SCHEMA)
             .save(&saved)
@@ -433,7 +438,8 @@ mod tests {
             .save(&keys)
             .unwrap();
         let file = r#"{"voice": {"realtime": {"enabled": true, "url": "wss://api.openai.com/v1/realtime",
-            "model": "gpt-realtime"}}, "hive": {"discovery": "native"}}"#;
+            "model": "gpt-realtime"}}, "hive": {"discovery": "native"},
+            "updates": {"check": true, "url": "https://example.com/releases"}}"#;
         let (cli, _) = cli::parse(&argv(
             &dir,
             &["--hive-discovery", "avahi", "--hive-publish-name"],
@@ -446,6 +452,7 @@ mod tests {
             [
                 "warning: `voice.realtime` in the configuration file is retired and ignored; remove it",
                 "warning: `hive` in the configuration file is retired and ignored; remove it",
+                "warning: `updates` in the configuration file is retired and ignored; remove it",
                 "warning: `--hive-discovery` is retired and ignored; remove it",
                 "warning: `--hive-publish-name` is retired and ignored; remove it",
             ]
@@ -456,7 +463,10 @@ mod tests {
             "the rest of the saved settings load"
         );
         let json = state.json().to_string();
-        assert!(!json.contains("realtime"), "{json}");
+        assert!(
+            !json.contains("realtime") && !json.contains("update_check"),
+            "{json}"
+        );
         let secrets = crate::secrets::Secrets::in_dir(&dir.0);
         assert!(
             secrets.get("realtime_key").is_none(),
@@ -559,8 +569,8 @@ mod tests {
     }
 
     /// Top-level keys of the file that are not settings: the program reads them straight from the parsed file.
-    /// (`speech` and `updates` have rows in `FILE_KEYS` for the few of their fields that are settings; the rest of
-    /// those two sections is read directly too.)
+    /// (`speech` has rows in `FILE_KEYS` for the few of its fields that are settings; the rest of the section is
+    /// read directly too.)
     const READ_DIRECTLY: &[&str] = &[
         "data_dir",
         "persona_file",
@@ -571,12 +581,11 @@ mod tests {
         "speech",
         "satellite",
         "device",
-        "updates",
         "esphome",
     ];
 
-    /// Top-level keys of the file that were retired: accepted so an older file loads, and ignored.
-    const RETIRED_SECTIONS: &[&str] = &["voice", "hive"];
+    /// Top-level keys of the file that are retired: accepted so an older file loads, ignored with a warning.
+    const RETIRED_SECTIONS: &[&str] = &["voice", "hive", "updates"];
 
     /// Fields of the settings sections that are not settings and are not mapped: three were removed and are
     /// accepted but ignored (see `settings::RETIRED`), and `summarize_over_chars` is read from the parsed file.

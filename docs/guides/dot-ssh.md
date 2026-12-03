@@ -1,6 +1,6 @@
 # Pushing builds to an Echo Dot over SSH
 
-The Echo Dot running the TECHO5 Linux image can be reached over SSH, so a new ClawDot build is copied over the network instead of by the USB serial cable. This guide is for the person building ClawDot; the signed updater in the portal is how everyone else updates (see [updates](updates.md) and [ADR-0019](../adr/0019-updates-and-remote-access.md)).
+The Echo Dot running the TECHO5 Linux image can be reached over SSH, so a new ClawDot build is copied over the network instead of by the USB serial cable. This guide is for the person building ClawDot. It is how ClawDot is updated on a Dot: the portal has no updater ([ADR-0022](../adr/0022-what-a-speaker-shares.md)).
 
 SSH is **off by default, key-only, and owned by the image's own voice service**: it starts Dropbear only while its SSH setting is on, and a password never works. ClawDot does not start or stop it.
 
@@ -58,4 +58,4 @@ Add that `device` object to the existing `clawdot.json` and restart ClawDot. `bo
 
 - **No password login, ever.** Dropbear runs with `-s`.
 - **It is root.** The image has no other login that can write ClawDot's directory. The key stays on your computer; anyone who has it can change the device. Keep it private and use one per device.
-- **It does not replace the updater.** SSH is for the maintainer.
+- **There is no other update path.** The portal has no updater. A device that ran a build with the old one keeps starting: its saved `update_check` setting, `update.json` and `update-pending` in the data directory are ignored (delete them if you like), and an `updates` section in `clawdot.json` costs one warning line in `clawdot.log` until you remove it.

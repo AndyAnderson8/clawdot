@@ -265,8 +265,6 @@ pub struct Core {
     speech_origin: std::sync::OnceLock<crate::speech::SpeechOrigin>,
     /// Saves of the core's own three files that could not be made inline or encoded.
     save_errors: AtomicU64,
-    #[cfg(feature = "tls")]
-    updater: std::sync::OnceLock<Arc<crate::update::Updater>>,
 }
 
 impl std::fmt::Debug for Core {
@@ -404,22 +402,7 @@ impl Core {
             speech_handles: crate::speechio::SpeechHandles::default(),
             speech_origin: std::sync::OnceLock::new(),
             save_errors: AtomicU64::new(0),
-            #[cfg(feature = "tls")]
-            updater: std::sync::OnceLock::new(),
         }
-    }
-
-    /// Keep the running updater for the life of this core (set once; a later call is ignored).
-    #[cfg(feature = "tls")]
-    pub fn set_updater(&self, updater: Arc<crate::update::Updater>) {
-        let _ = self.updater.set(updater);
-    }
-
-    /// The updater, when updates are running on this device.
-    #[cfg(feature = "tls")]
-    #[must_use]
-    pub fn updater(&self) -> Option<&Arc<crate::update::Updater>> {
-        self.updater.get()
     }
 
     /// The speech clients' voice and language registry, owned by this core.

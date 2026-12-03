@@ -117,51 +117,47 @@ export async function activityLog(c: Ctx): Promise<void> {
 
 export async function logs(c: Ctx): Promise<void> {
   const { b, open, T, eq, step } = c;
-  await step(
-    "Logs: activity, problems with search and a diagnostics file, and conversations that are not kept",
-    async () => {
-      await open("open", "#/logs");
-      await b.until(`!!T.q('#logtabs')`, "the logs page");
-      await eq(
-        `T.all('#logtabs a').map((a) => a.textContent)`,
-        ["Activity", "Problems", "Conversations"],
-        "three pages",
-      );
-      await eq(`T.text('#panel h2')`, "Logs", "one title");
-      await T(`click('#logtabs a[href="#/logs/problems"]')`);
-      await b.until(`!!T.q('#loglines')`, "the problems");
-      await eq(
-        `T.text('#loglines').includes('<b>disk full</b>') && T.all('#loglines b').length === 0`,
-        true,
-        "shown as text",
-      );
-      await T(`set('#logsearch', 'nothing like this')`);
-      await b.until(`!!T.q('#lognone')`, "a search that matches nothing says so");
-      await T(`set('#logsearch', '')`);
-      await T(`set('#loglevel', 'warn')`);
-      await b.until(`!!T.q('#lognone')`, "no warnings among the errors");
-      await T(`set('#loglevel', '')`);
-      await b.ev(`(() => {
+  await step("Logs: activity, and problems with search and a diagnostics file", async () => {
+    await open("open", "#/logs");
+    await b.until(`!!T.q('#logtabs')`, "the logs page");
+    await eq(`T.all('#logtabs a').map((a) => a.textContent)`, ["Activity", "Problems"], "two pages");
+    await eq(`T.text('#panel h2')`, "Logs", "one title");
+    await T(`click('#logtabs a[href="#/logs/problems"]')`);
+    await b.until(`!!T.q('#loglines')`, "the problems");
+    await eq(
+      `T.text('#loglines').includes('<b>disk full</b>') && T.all('#loglines b').length === 0`,
+      true,
+      "shown as text",
+    );
+    await T(`set('#logsearch', 'nothing like this')`);
+    await b.until(`!!T.q('#lognone')`, "a search that matches nothing says so");
+    await T(`set('#logsearch', '')`);
+    await T(`set('#loglevel', 'warn')`);
+    await b.until(`!!T.q('#lognone')`, "no warnings among the errors");
+    await T(`set('#loglevel', '')`);
+    await b.ev(`(() => {
     window.__files = [];
     URL.createObjectURL = (blob) => { window.__files.push(blob); return 'blob:test'; };
     HTMLAnchorElement.prototype.click = function () { window.__names = (window.__names || []).concat(this.download); };
   })()`);
-      await T(`click('#diagdl')`);
-      await b.until(`window.__files.length === 1`, "diagnostics offered as a file");
-      await eq(`window.__names[0]`, "clawdot-diagnostics.json", "file name");
-      await eq(
-        `(async () => JSON.parse(await window.__files[0].text()).format)()`,
-        "clawdot-diagnostics",
-        "file content",
-      );
-      await b.ev(`location.hash = '#/logs/conversations'`);
-      await b.until(`!!T.q('#convcard')`, "conversations");
-      await eq(`T.text('#convcard .blank h3')`, "Not recorded", "says plainly that nothing is kept");
-      await b.ev(`location.hash = '#/activity'`);
-      await b.until(
-        `T.q('#logtabs a[aria-current="page"]')?.textContent === 'Activity'`,
-        "the old Activity address lands on Logs",
-      );
-    },
-  );
+    await T(`click('#diagdl')`);
+    await b.until(`window.__files.length === 1`, "diagnostics offered as a file");
+    await eq(`window.__names[0]`, "clawdot-diagnostics.json", "file name");
+    await eq(
+      `(async () => JSON.parse(await window.__files[0].text()).format)()`,
+      "clawdot-diagnostics",
+      "file content",
+    );
+    await b.ev(`location.hash = '#/logs/conversations'`);
+    await b.until(
+      `T.text('#logtabs a[aria-current="page"]') === 'Activity'`,
+      "the old Conversations address opens Activity",
+    );
+    await eq(`T.q('#convcard') === null`, true, "with no placeholder");
+    await b.ev(`location.hash = '#/activity'`);
+    await b.until(
+      `T.q('#logtabs a[aria-current="page"]')?.textContent === 'Activity'`,
+      "the old Activity address lands on Logs",
+    );
+  });
 }

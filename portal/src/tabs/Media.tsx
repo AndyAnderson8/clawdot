@@ -1,5 +1,4 @@
 import type { JSX } from "preact";
-import { useApp } from "../store.ts";
 
 /** What a media source is for, shown on both the Media page and in its settings. */
 const KINDS: { id: string; name: string; what: string }[] = [
@@ -8,16 +7,14 @@ const KINDS: { id: string; name: string; what: string }[] = [
   { id: "radio", name: "Radio", what: "Internet radio stations by name." },
 ];
 
-/** Playing music, podcasts and radio, and the Bluetooth connection. Nothing here can play yet, and the page says so
- *  instead of showing controls that would do nothing (the device layer has no Bluetooth interface yet, spec 0006). */
+/** Playing music, podcasts and radio. Nothing here can play yet, and the page says so instead of showing controls
+ *  that would do nothing. */
 export function Media(): JSX.Element {
-  const hw = useApp().status?.hardware;
-  const missing = hw !== undefined && !hw.parts.bluetooth;
   return (
     <div class="page">
       <header class="pagehead">
         <h2>Media</h2>
-        <p>Music, podcasts and radio, and how this device connects to speakers and phones.</p>
+        <p>Music, podcasts and radio.</p>
       </header>
       <div class="stack">
         <section class="card" id="mediacard">
@@ -36,66 +33,6 @@ export function Media(): JSX.Element {
             <a class="btn" id="mediasettings" href="#/settings/media">
               Set up media providers
             </a>
-          </div>
-        </section>
-        <section class="card" id="btcard">
-          <div class="head">
-            <h3>Bluetooth</h3>
-            <span class="badge" id="btstate">
-              Off
-            </span>
-          </div>
-          <div class="soon" role="status">
-            <p>
-              {missing ? "No Bluetooth adapter was found on this device. " : ""}
-              Bluetooth is not available on this device yet. The device software has no Bluetooth connection, so the
-              controls below are shown but cannot be used.
-            </p>
-          </div>
-          <div class="switchrow">
-            <div>
-              <label for="btswitch">Bluetooth</label>
-              <p class="mut">Turn it on to pair and connect speakers, headphones and phones.</p>
-            </div>
-            <input id="btswitch" class="switch" type="checkbox" disabled checked={false} />
-          </div>
-          <div class="switchrow">
-            <div>
-              <label for="btvisible">Let phones find this speaker</label>
-              <p class="mut">Visible while you pair, so a phone can play its sound through this speaker.</p>
-            </div>
-            <input id="btvisible" class="switch" type="checkbox" disabled checked={false} />
-          </div>
-          <div class="switchrow">
-            <div>
-              <label for="btout">Play the assistant through</label>
-              <p class="mut">Where its voice and sounds come out.</p>
-            </div>
-            <select id="btout" disabled>
-              <option>The built-in speaker</option>
-            </select>
-          </div>
-        </section>
-        <section class="card" id="btdevices">
-          <div class="head">
-            <h3>
-              Paired devices<span class="count">0</span>
-            </h3>
-            <button class="plain small addbtn" type="button" id="btpair" disabled>
-              <span aria-hidden="true">+</span> Pair a device
-            </button>
-          </div>
-          <div class="blank">
-            <span class="fico" aria-hidden="true">
-              <svg class="ico" viewBox="0 0 24 24">
-                <path d="m7 7 10 10-5 5V2l5 5L7 17" />
-              </svg>
-            </span>
-            <h3>No devices paired</h3>
-            <p class="mut">
-              Paired speakers, headphones and phones will be listed here, each with a way to connect, disconnect or
-              forget it.
-            </p>
           </div>
         </section>
       </div>

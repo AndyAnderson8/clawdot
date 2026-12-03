@@ -500,7 +500,6 @@ pub const FIELDS: &[Field] = &[
     )
     .in_group(Group::Agent),
     Field::live("notes", Check::Flag, Initial::Bool(false)),
-    Field::live("update_check", Check::Flag, Initial::Bool(true)),
     Field::live(
         "max_actions_per_day",
         count("Actions per day", 0, 100_000),
@@ -599,8 +598,9 @@ pub fn public_url_from_listen(listen: SocketAddr, machine: Option<&str>) -> (Str
 /// Settings that were removed. A file saved by an older version, or an export taken from one, may still hold one,
 /// and it is skipped quietly. (`board` was a choice of `auto` or `none` that nothing ever read; what a device is
 /// called and which parts it has now come from the `device` section of the configuration file. The `realtime_`
-/// settings belonged to realtime voice, which was removed: REQ-RTV-001 to REQ-RTV-011, removed.)
-pub const RETIRED: [&str; 13] = [
+/// settings belonged to realtime voice, which was removed: REQ-RTV-001 to REQ-RTV-011, removed. `update_check`
+/// switched the in-portal updater, which was removed: the device is updated over SSH.)
+pub const RETIRED: [&str; 14] = [
     "max_requests_per_day",
     "board",
     "llm_fallback_model",
@@ -614,6 +614,7 @@ pub const RETIRED: [&str; 13] = [
     "realtime_usd_per_min_in",
     "realtime_usd_per_min_out",
     "realtime_max_session_secs",
+    "update_check",
 ];
 
 /// Whether `n` can be the name of an environment variable (letters, digits and underscores, not starting
