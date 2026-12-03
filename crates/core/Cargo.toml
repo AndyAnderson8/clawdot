@@ -32,7 +32,7 @@ path = "src/main.rs"
 clawdot-protocol = { path = "../protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
-sha2 = "0.10"
+sha2 = "0.11"
 getrandom = "0.3"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros", "io-util", "signal"] }
 hyper = { version = "1", default-features = false, features = ["http1", "server", "client"] }
@@ -50,5 +50,5 @@ zeroize = { version = "1", optional = true }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Build time only: the SHA-256 of the page's inline script and style for its content-security policy. The same crate
 # and version the program already links (see [dependencies]), so Cargo.lock and the binary are unchanged.
-sha2 = "0.10"
+sha2 = "0.11"
 
