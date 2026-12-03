@@ -1458,6 +1458,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -1496,6 +1501,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: Memory is off, a duplicate, or full.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

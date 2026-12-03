@@ -1635,6 +1635,30 @@ async fn webhooks_beyond_the_limit_are_refused_with_a_plain_message() {
     );
 }
 
+// REQ-CFG-061: a note body over the size limit is a note that is too long, and the answer says so.
+#[tokio::test]
+async fn a_note_over_the_size_limit_is_refused_as_too_long() {
+    use crate::notes::NoteStore;
+    let p = start(false).await;
+    assert_eq!(
+        call(&p, "POST", "/api/setup", "", r#"{"mode":"open"}"#)
+            .await
+            .0,
+        200
+    );
+    p.core
+        .set_notes(Arc::new(NoteStore::in_memory(crate::lang::DEFAULT, true)));
+    let long = format!(r#"{{"text":"{}"}}"#, "x".repeat(5000));
+    for (method, path) in [("POST", "/api/notes"), ("PUT", "/api/notes/1")] {
+        let (s, v) = call(&p, method, path, "", &long).await;
+        assert_eq!(s, 413, "{method} {v}");
+        assert!(v["error"].as_str().unwrap().contains("too long"), "{v}");
+    }
+    let (s, v) = call(&p, "POST", "/api/notes", "", r#"{"words":"x"}"#).await;
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().contains("expected"), "{v}");
+}
+
 // REQ-NFR-116: large bodies are read typed, so the wrong shape is refused at once with the route's own words, and the
 // right shape still works.
 #[tokio::test]
