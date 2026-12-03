@@ -557,6 +557,9 @@ struct Bridge<IO> {
     /// The next reply belongs to an abandoned run and is thrown away. It is cleared by that reply, or when the
     /// pipeline goes idle without one (the abandoned turn had nothing to say, or failed).
     discard: bool,
+    /// Indicators still to come from the pipeline's answer to the mute and unmute that stopped its listening
+    /// (`abort_run`). They say nothing about a turn, so they neither end a discard nor end a run.
+    mute_echo: u8,
     /// Reply audio arriving from the pipeline.
     rec: Option<Vec<u8>>,
     /// A reply relayed to the device as it arrives, from its first sentence to `audio-stop`.
@@ -595,6 +598,7 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             run: None,
             listening: false,
             discard: false,
+            mute_echo: 0,
             rec: None,
             live: None,
             out: None,
@@ -772,10 +776,14 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             return Ok(());
         };
         if self.listening {
-            // Muting and unmuting is how the dialog is told to stop listening.
+            // Muting and unmuting is how the dialog is told to stop listening. The pipeline answers each with an
+            // indicator (muted, then idle), which must not end the run the device may start next. If the
+            // pipeline had already heard the end of the utterance, its turn is running: the `thinking` indicator
+            // for it arrives with no run, and its reply is then thrown away (REQ-ESP-009).
             self.sat_send(&Message::MuteChanged { muted: true }).await?;
             self.sat_send(&Message::MuteChanged { muted: false })
                 .await?;
+            self.mute_echo = 2;
             self.listening = false;
         } else if run.stage == Stage::Thinking {
             self.discard = true;
@@ -909,6 +917,11 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
     }
 
     async fn indicator(&mut self, i: Indicator) -> Result<(), String> {
+        if self.mute_echo > 0 && matches!(i, Indicator::Muted | Indicator::Idle) {
+            // The pipeline's answer to the mute and unmute of `abort_run`.
+            self.mute_echo -= 1;
+            return Ok(());
+        }
         if matches!(i, Indicator::Idle | Indicator::Error | Indicator::Muted)
             && self.rec.is_none()
             && self.live.is_none()
@@ -919,6 +932,12 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             self.discard = false;
         }
         match i {
+            Indicator::Thinking if self.run.is_none() => {
+                // The pipeline is working on an utterance of a run the device has already given up (it stopped
+                // the run just as the pipeline heard the end of speech). Its reply belongs to nobody and must
+                // not be played as an announcement (REQ-ESP-009).
+                self.discard = true;
+            }
             Indicator::Thinking => {
                 if let Some(run) = &mut self.run {
                     if matches!(run.stage, Stage::Waking(_) | Stage::Listening) {
@@ -1360,6 +1379,59 @@ mod discard_tests {
         b.on_session(Message::AudioStop).await.unwrap();
         assert!(b.out.is_none() && b.done_at.is_none(), "nothing is played");
         assert!(!b.discard, "the thrown-away reply ends the discard");
+    }
+
+    /// A run that is listening, with the pipeline listening too.
+    fn listening(b: &mut Bridge<DuplexStream>) {
+        b.run = Some(Run {
+            stage: Stage::Listening,
+        });
+        b.listening = true;
+    }
+
+    // REQ-ESP-009: a run the device gives up just as the pipeline hears the end of speech: the pipeline's turn
+    // still runs, and its reply is thrown away, not played as an announcement.
+    #[tokio::test]
+    async fn req_esp_009_a_turn_heard_as_the_run_was_given_up_is_not_announced() {
+        let (mut b, _device, _pipeline) = bridge();
+        b.media = Some(MediaStore::new("http://127.0.0.1:9"));
+        b.info.flags |= flags::ANNOUNCE;
+        listening(&mut b);
+        b.abort_run().await.unwrap();
+        // Already in the pipe before the mute: the end of the utterance.
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Thinking).await.unwrap();
+        // The answer to the mute and unmute.
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Muted).await.unwrap();
+        b.indicator(Indicator::Idle).await.unwrap();
+        assert!(b.discard, "the turn's reply is still to come");
+        reply(&mut b).await;
+        assert!(b.announce_by.is_none(), "the reply was announced");
+        assert!(!b.discard, "the thrown-away reply ends the discard");
+    }
+
+    // REQ-ESP-009, REQ-ESP-007: the pipeline's answer to the mute that stopped its listening does not end the
+    // run the device starts next, and nothing is left to discard.
+    #[tokio::test]
+    async fn req_esp_009_a_new_run_survives_the_stop_of_the_listening_one() {
+        let (mut b, _device, _pipeline) = bridge();
+        listening(&mut b);
+        b.start_run("okay nabu").await.unwrap();
+        assert!(matches!(
+            b.run.as_ref().map(|r| r.stage),
+            Some(Stage::Waking(_))
+        ));
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Muted).await.unwrap();
+        b.indicator(Indicator::Idle).await.unwrap();
+        assert!(
+            b.run.is_some(),
+            "the new run was ended by the old one's stop"
+        );
+        b.on_session(Message::StreamStart).await.unwrap();
+        assert_eq!(b.run.as_ref().map(|r| r.stage), Some(Stage::Listening));
+        assert!(!b.discard);
     }
 }
 
