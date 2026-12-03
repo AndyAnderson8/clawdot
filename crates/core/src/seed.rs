@@ -424,7 +424,8 @@ mod tests {
         saved.insert("realtime_model".into(), "gpt-realtime".into());
         saved.insert("realtime_max_session_secs".into(), 120.into());
         saved.insert("update_check".into(), false.into());
-        saved.insert("zone".into(), "Europe/Berlin".into());
+        // A setting every build has (a time zone would need the zone database, absent without default features).
+        saved.insert("device_name".into(), "Kitchen speaker".into());
         JsonStore::new(dir.0.join("settings.json"), settings::SCHEMA)
             .save(&saved)
             .unwrap();
@@ -458,8 +459,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            state.get("zone"),
-            "Europe/Berlin",
+            state.get("device_name"),
+            "Kitchen speaker",
             "the rest of the saved settings load"
         );
         let json = state.json().to_string();
