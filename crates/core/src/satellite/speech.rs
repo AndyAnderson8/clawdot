@@ -54,8 +54,9 @@ where
                 let accepted = !audio.is_empty() && st.is_quiet() && st.rt.is_none();
                 if accepted {
                     // Only a line that waits for an answer opens the follow-up window after it (REQ-VOI-007).
+                    // It is an alarm that may be snoozed or an agent's question, so it gets the longer window.
                     if listen {
-                        st.dialog.expect_answer();
+                        st.dialog.expect_answer(crate::voice::Wait::Long);
                     }
                     self.note_follow_up(&st.dialog);
                     st.dialog.on_reply_started();

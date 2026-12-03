@@ -260,18 +260,10 @@ where
     // The pipeline end of an in-memory pipe runs a normal satellite session.
     let (sat_io, core_io) = tokio::io::duplex(128 * 1024);
     let (mut sat_rd, sat_wr) = tokio::io::split(sat_io);
-    // A voice run cannot start while the assistant is working (REQ-ESP-007), so a wake word is never turned
-    // into a stop capture on this transport (REQ-VOI-020 applies to the native satellite protocol).
-    let mut settings = pipeline.settings.clone();
-    settings.dialog.interrupt_while_working = false;
-    // A device's voice run has one speech phase: the first audio after the question is taken as the answer and
-    // ends the run. A progress phrase played while the assistant works would be that audio, and the real answer
-    // would then arrive with no run behind it, so this transport plays none (REQ-ESP-008, REQ-AST-020).
-    settings.progress_speech = false;
     // The device runs the follow-up itself, so it is told with each reply whether the conversation goes on; the
     // session says so as the reply starts (REQ-ESP-007, REQ-VOI-007).
     let listen_after_reply = Arc::new(AtomicBool::new(false));
-    settings.listen_after_reply = Some(Arc::clone(&listen_after_reply));
+    let mut settings = session_settings(&pipeline.settings, reply_mode, &listen_after_reply);
     // A device that cannot play an announcement (no media server to fetch it from, or neither the announce
     // feature nor a media player to play it on) must not take one: the session would report it spoken, a ringing
     // timer would be dropped from the waiting queue as said, and a line meant for a speaker that can play it would
@@ -321,6 +313,32 @@ where
         }))
         .await?;
     bridge.run_loop(&mut sat_rd, session).await
+}
+
+/// The pipeline session's settings for one device connection: the shared ones, adjusted to how an ESPHome voice
+/// run works. `listen_after_reply` is where the session says, as each reply starts, whether the conversation
+/// goes on after it.
+fn session_settings(
+    shared: &Settings,
+    reply_mode: ReplyMode,
+    listen_after_reply: &Arc<AtomicBool>,
+) -> Settings {
+    let mut settings = shared.clone();
+    // A voice run cannot start while the assistant is working (REQ-ESP-007), so a wake word is never turned
+    // into a stop capture on this transport (REQ-VOI-020 applies to the native satellite protocol).
+    settings.dialog.interrupt_while_working = false;
+    // A device's voice run has one speech phase: the first audio after the question is taken as the answer and
+    // ends the run. A progress phrase played while the assistant works would be that audio, and the real answer
+    // would then arrive with no run behind it, so this transport plays none (REQ-ESP-008, REQ-AST-020).
+    settings.progress_speech = false;
+    settings.listen_after_reply = Some(Arc::clone(listen_after_reply));
+    // With `reply: "whole"` nothing reaches the device until the whole reply has arrived, so pacing synthesis to
+    // an estimate of the device's playback would only add the playing time of the earlier sentences to the
+    // silence before the answer: every sentence is made back to back (REQ-ESP-008).
+    if reply_mode == ReplyMode::Whole {
+        settings.reply_lead = Duration::MAX;
+    }
+    settings
 }
 
 /// Ends the pipeline session task when the connection ends.
@@ -539,6 +557,9 @@ struct Bridge<IO> {
     /// The next reply belongs to an abandoned run and is thrown away. It is cleared by that reply, or when the
     /// pipeline goes idle without one (the abandoned turn had nothing to say, or failed).
     discard: bool,
+    /// Indicators still to come from the pipeline's answer to the mute and unmute that stopped its listening
+    /// (`abort_run`). They say nothing about a turn, so they neither end a discard nor end a run.
+    mute_echo: u8,
     /// Reply audio arriving from the pipeline.
     rec: Option<Vec<u8>>,
     /// A reply relayed to the device as it arrives, from its first sentence to `audio-stop`.
@@ -577,6 +598,7 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             run: None,
             listening: false,
             discard: false,
+            mute_echo: 0,
             rec: None,
             live: None,
             out: None,
@@ -754,10 +776,14 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             return Ok(());
         };
         if self.listening {
-            // Muting and unmuting is how the dialog is told to stop listening.
+            // Muting and unmuting is how the dialog is told to stop listening. The pipeline answers each with an
+            // indicator (muted, then idle), which must not end the run the device may start next. If the
+            // pipeline had already heard the end of the utterance, its turn is running: the `thinking` indicator
+            // for it arrives with no run, and its reply is then thrown away (REQ-ESP-009).
             self.sat_send(&Message::MuteChanged { muted: true }).await?;
             self.sat_send(&Message::MuteChanged { muted: false })
                 .await?;
+            self.mute_echo = 2;
             self.listening = false;
         } else if run.stage == Stage::Thinking {
             self.discard = true;
@@ -891,6 +917,11 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
     }
 
     async fn indicator(&mut self, i: Indicator) -> Result<(), String> {
+        if self.mute_echo > 0 && matches!(i, Indicator::Muted | Indicator::Idle) {
+            // The pipeline's answer to the mute and unmute of `abort_run`.
+            self.mute_echo -= 1;
+            return Ok(());
+        }
         if matches!(i, Indicator::Idle | Indicator::Error | Indicator::Muted)
             && self.rec.is_none()
             && self.live.is_none()
@@ -901,6 +932,12 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             self.discard = false;
         }
         match i {
+            Indicator::Thinking if self.run.is_none() => {
+                // The pipeline is working on an utterance of a run the device has already given up (it stopped
+                // the run just as the pipeline heard the end of speech). Its reply belongs to nobody and must
+                // not be played as an announcement (REQ-ESP-009).
+                self.discard = true;
+            }
             Indicator::Thinking => {
                 if let Some(run) = &mut self.run {
                     if matches!(run.stage, Stage::Waking(_) | Stage::Listening) {
@@ -1343,6 +1380,59 @@ mod discard_tests {
         assert!(b.out.is_none() && b.done_at.is_none(), "nothing is played");
         assert!(!b.discard, "the thrown-away reply ends the discard");
     }
+
+    /// A run that is listening, with the pipeline listening too.
+    fn listening(b: &mut Bridge<DuplexStream>) {
+        b.run = Some(Run {
+            stage: Stage::Listening,
+        });
+        b.listening = true;
+    }
+
+    // REQ-ESP-009: a run the device gives up just as the pipeline hears the end of speech: the pipeline's turn
+    // still runs, and its reply is thrown away, not played as an announcement.
+    #[tokio::test]
+    async fn req_esp_009_a_turn_heard_as_the_run_was_given_up_is_not_announced() {
+        let (mut b, _device, _pipeline) = bridge();
+        b.media = Some(MediaStore::new("http://127.0.0.1:9"));
+        b.info.flags |= flags::ANNOUNCE;
+        listening(&mut b);
+        b.abort_run().await.unwrap();
+        // Already in the pipe before the mute: the end of the utterance.
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Thinking).await.unwrap();
+        // The answer to the mute and unmute.
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Muted).await.unwrap();
+        b.indicator(Indicator::Idle).await.unwrap();
+        assert!(b.discard, "the turn's reply is still to come");
+        reply(&mut b).await;
+        assert!(b.announce_by.is_none(), "the reply was announced");
+        assert!(!b.discard, "the thrown-away reply ends the discard");
+    }
+
+    // REQ-ESP-009, REQ-ESP-007: the pipeline's answer to the mute that stopped its listening does not end the
+    // run the device starts next, and nothing is left to discard.
+    #[tokio::test]
+    async fn req_esp_009_a_new_run_survives_the_stop_of_the_listening_one() {
+        let (mut b, _device, _pipeline) = bridge();
+        listening(&mut b);
+        b.start_run("okay nabu").await.unwrap();
+        assert!(matches!(
+            b.run.as_ref().map(|r| r.stage),
+            Some(Stage::Waking(_))
+        ));
+        b.on_session(Message::StreamStop).await.unwrap();
+        b.indicator(Indicator::Muted).await.unwrap();
+        b.indicator(Indicator::Idle).await.unwrap();
+        assert!(
+            b.run.is_some(),
+            "the new run was ended by the old one's stop"
+        );
+        b.on_session(Message::StreamStart).await.unwrap();
+        assert_eq!(b.run.as_ref().map(|r| r.stage), Some(Stage::Listening));
+        assert!(!b.discard);
+    }
 }
 
 #[cfg(test)]
@@ -1433,5 +1523,158 @@ mod wipe_tests {
         d.wipe_key();
         assert_eq!(d.psk, None);
         assert_eq!(copy.psk, Some([9; 32]), "a clone keeps its own copy");
+    }
+}
+
+#[cfg(test)]
+mod whole_reply_tests {
+    use super::*;
+    use crate::satellite::Answer;
+    use crate::vad::tests::{silence, tone};
+
+    struct Ears;
+    impl Transcriber for Ears {
+        async fn transcribe(&self, _: &[i16]) -> Result<String, String> {
+            Ok("tell me four things".into())
+        }
+    }
+
+    /// Every sentence is 2 s of audio and is made at once.
+    struct Mouth;
+    impl Synthesizer for Mouth {
+        async fn synthesize(&self, _: &str) -> Result<Vec<i16>, String> {
+            Ok(vec![5; 32_000])
+        }
+    }
+
+    /// When the device hears the start of a four-sentence answer, measured from `INTENT_START`, for a device
+    /// connected with `reply_mode`.
+    async fn first_sound_after_the_question(reply_mode: ReplyMode) -> Duration {
+        let (near, device) = tokio::io::duplex(1 << 22);
+        let (sat_io, core_io) = tokio::io::duplex(128 * 1024);
+        let (mut sat_rd, sat_wr) = tokio::io::split(sat_io);
+        let (asks, mut rx) = mpsc::channel::<Ask>(4);
+        tokio::spawn(async move {
+            while let Some(a) = rx.recv().await {
+                let _ = a.reply.send(Answer {
+                    say: "One. Two. Three. Four.".into(),
+                    ..Answer::default()
+                });
+            }
+        });
+        let flag = Arc::new(AtomicBool::new(false));
+        let settings = session_settings(&Settings::default(), reply_mode, &flag);
+        let session = Guard(tokio::spawn(satellite::run_session(
+            core_io,
+            Arc::new(Ears),
+            Arc::new(Mouth),
+            asks,
+            settings,
+        )));
+        let info = Info {
+            friendly: "dot".into(),
+            flags: flags::VOICE_ASSISTANT | flags::API_AUDIO | flags::SPEAKER,
+            media_key: None,
+        };
+        let mut b = Bridge::new(
+            Link::plain(near),
+            sat_wr,
+            Timing::default(),
+            true,
+            None,
+            reply_mode,
+            info,
+        );
+        b.listen_after_reply = flag;
+        b.sat_send(&Message::Hello(Hello {
+            protocol: PROTOCOL_VERSION,
+            device_id: "dot".into(),
+            name: None,
+            token: None,
+            capabilities: Capabilities {
+                wake_word: true,
+                ..Capabilities::default()
+            },
+        }))
+        .await
+        .unwrap();
+        tokio::spawn(async move {
+            let _ = b.run_loop(&mut sat_rd, session).await;
+        });
+        let mut dev = Link::plain(device);
+        dev.send(&Msg::VoiceRequest {
+            start: true,
+            conversation_id: String::new(),
+            flags: 1,
+            wake_word_phrase: "okay nabu".into(),
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(Msg::VoiceEvent { kind, .. }) = dev.recv().await.unwrap()
+                    && kind == event::STT_START
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the run starts");
+        let mut pcm = silence(200);
+        pcm.extend(tone(3000.0, 600));
+        pcm.extend(silence(1200));
+        let bytes: Vec<u8> = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
+        for c in bytes.chunks(1024) {
+            dev.send(&Msg::VoiceAudio {
+                data: c.to_vec(),
+                end: false,
+            })
+            .await
+            .unwrap();
+        }
+        let mut answered = None;
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match dev.recv().await.unwrap() {
+                    Some(Msg::PingRequest) => dev.send(&Msg::PingResponse).await.unwrap(),
+                    Some(Msg::VoiceEvent { kind, .. }) if kind == event::INTENT_START => {
+                        answered = Some(Instant::now());
+                    }
+                    Some(Msg::VoiceEvent { kind, .. }) if kind == event::TTS_STREAM_START => {
+                        return answered.expect("INTENT_START comes first").elapsed();
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("a spoken reply")
+    }
+
+    // REQ-ESP-008: with `reply: "whole"` the device hears the answer about one synthesis after the question,
+    // not after the playing time of every sentence but the last.
+    #[tokio::test]
+    async fn req_esp_008_a_whole_reply_is_made_back_to_back() {
+        let wait = first_sound_after_the_question(ReplyMode::Whole).await;
+        assert!(
+            wait < Duration::from_millis(1500),
+            "the device got nothing for {wait:?} (four sentences of 2 s, each made at once)"
+        );
+    }
+
+    // REQ-ESP-008: a streamed reply is still paced to the device's playback; only `whole` drops the pacing.
+    #[test]
+    fn req_esp_008_only_a_whole_reply_drops_the_pacing() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let shared = Settings::default();
+        assert_eq!(
+            session_settings(&shared, ReplyMode::Whole, &flag).reply_lead,
+            Duration::MAX
+        );
+        assert_eq!(
+            session_settings(&shared, ReplyMode::Streamed, &flag).reply_lead,
+            shared.reply_lead
+        );
     }
 }
