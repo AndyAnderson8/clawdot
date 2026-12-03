@@ -701,3 +701,32 @@ async fn a_turn_task_binds_a_held_reply_to_its_event_through_the_loop() {
     );
     assert_eq!(sent("mailer", &second), 0);
 }
+
+// REQ-VOI-007, REQ-AST-021: the answer says how long the speaker listens after it: the longer window after a
+// question asked with ask_user or a held action, the normal one after a reply that only ends with a question
+// mark, and none after a plain answer.
+#[tokio::test(flavor = "current_thread")]
+async fn an_answer_says_how_long_the_speaker_listens_after_it() {
+    use crate::voice::Wait;
+    let mut lab = Lab::new(10).await;
+    lab.tool_off(crate::extensions::ExtOp::ToolTier(
+        "set_timer".into(),
+        Some(Tier::Costly),
+    ))
+    .await;
+    lab.say("sat:a", r#"call set_timer {"seconds": 600}"#);
+    lab.say("sat:b", r#"call ask_user {"question": "Which room?"}"#);
+    lab.say("sat:c", "is it raining?");
+    lab.say("sat:d", "thanks");
+    lab.run_until(4).await;
+    let mut waits = Vec::new();
+    for rx in lab.answers.drain(..) {
+        waits.push(rx.await.unwrap().wait());
+    }
+    assert_eq!(
+        waits,
+        [Some(Wait::Long), Some(Wait::Long), Some(Wait::Normal), None],
+        "{:?}",
+        lab.finished
+    );
+}

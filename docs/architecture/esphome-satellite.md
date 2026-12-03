@@ -25,7 +25,7 @@ cargo build --release -p clawdot-core --features esphome-noise       # plus Nois
 - `psk_env` names the environment variable that holds the device's Noise key (base64, 32 bytes, the `api: encryption: key:` value in its ESPHome configuration). Leave it out for a device without encryption. The key is never written to the file or the log. Needs `esphome-noise`.
 - `reply` is `"whole"` (the default) or `"streamed"`: whether a spoken reply to a person is delivered once it is complete, or starts on the device with its first sentence. See [Streamed replies](#streamed-replies). Unknown values are errors.
 - `media_listen` and `media_url` start a small file server. The device downloads the spoken announcement (and, for devices that cannot take audio over the API connection, the spoken reply) from `media_url`, which must be an address the device can reach. Without them, announcements are declined and logged; spoken replies to a person still work over the API connection.
-- The section needs the `speech` section, as `satellite.listen` does. The follow-up window is 8 seconds unless `satellite.follow_up_secs` is set (which needs `satellite.listen`).
+- The section needs the `speech` section, as `satellite.listen` does. The follow-up window after a reply that ends with a question mark is 8 seconds unless `satellite.follow_up_secs` is set (which needs `satellite.listen`), and 15 seconds after an `ask_user` question, a held action or an announcement that waits for an answer.
 
 A build without the feature refuses a non-empty `esphome` section with a message naming the feature.
 

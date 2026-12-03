@@ -258,7 +258,7 @@ where
         st.finished = Some(Finished {
             outcome,
             effects: done.effects,
-            asked: false,
+            asked: None,
             speak: Vec::new(),
         });
         if let Some(text) = closing {
