@@ -159,6 +159,12 @@ impl<H: ToolHost> Turn<'_, H> {
         } else {
             text.to_owned()
         };
+        // A model that asks in its own words, without `ask_user`, still waits for an answer: the speaker keeps
+        // listening after it (REQ-VOI-007). Any other answer ends the conversation. Only a turn the user started
+        // may open the microphone (REQ-SEC-012), as with `ask_user`.
+        if self.by_user && ends_with_question(text) {
+            self.result.expects_reply = true;
+        }
         self.conv
             .history
             .push(Message::assistant(self.result.speech.clone()));
@@ -183,6 +189,43 @@ impl<H: ToolHost> Turn<'_, H> {
             }
         } else if round > 1 && self.cfg.progress_speech && !words.is_empty() && spaced {
             say_early(self.ctl, &mut self.result, &mut self.st, words);
+        }
+    }
+}
+
+/// Whether spoken text ends with a question: its last character, past closing quotes and brackets, is a question
+/// mark (ASCII or full-width).
+pub(in crate::session) fn ends_with_question(text: &str) -> bool {
+    text.trim_end()
+        .trim_end_matches(['"', '\'', '\u{201d}', '\u{2019}', ')', ']', '\u{bb}'])
+        .trim_end()
+        .ends_with(['?', '\u{ff1f}'])
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::ends_with_question;
+
+    // REQ-VOI-007: a reply that ends with a question keeps the speaker listening; any other does not.
+    #[test]
+    fn a_reply_ending_with_a_question_mark_waits_for_an_answer() {
+        for q in [
+            "Which one, the kitchen or the bedroom?",
+            "Shall I set it? ",
+            "Do you mean \"Bob\"?\"",
+            "Want me to add it (to the list)?)",
+            "\u{4f60}\u{597d}\u{ff1f}",
+        ] {
+            assert!(ends_with_question(q), "{q}");
+        }
+        for a in [
+            "Timer set for ten minutes.",
+            "It's 3 pm.",
+            "",
+            "Why? Because it rained.",
+            "Done!",
+        ] {
+            assert!(!ends_with_question(a), "{a}");
         }
     }
 }

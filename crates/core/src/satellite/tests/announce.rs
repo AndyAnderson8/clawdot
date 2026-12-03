@@ -17,6 +17,7 @@ async fn connect_and_register(s: Settings) -> (Peer, Announcer) {
     panic!("the session never registered");
 }
 
+// REQ-VOI-007: an announcement that asks something opens the follow-up window after it.
 #[tokio::test]
 async fn announcements_are_spoken_when_idle_and_open_the_follow_up_window() {
     let s = fast();
@@ -29,7 +30,10 @@ async fn announcements_are_spoken_when_idle_and_open_the_follow_up_window() {
 
     let (mut p, ann) = connect_and_register(s).await;
     assert!(ann.is_available().await);
-    assert!(ann.announce("Claude finished. Want to reply?").await);
+    assert!(
+        ann.announce_and_listen("Claude finished. Want to reply?")
+            .await
+    );
 
     let mut seen = Vec::new();
     loop {
@@ -74,6 +78,36 @@ async fn announcements_are_spoken_when_idle_and_open_the_follow_up_window() {
     }
     assert_eq!(p.recv().await, Message::StreamStart);
     assert!(!ann.is_available().await, "listening for the answer");
+}
+
+// REQ-VOI-007: an announcement that asks nothing leaves the speaker waiting for the wake word.
+#[tokio::test]
+async fn an_announcement_that_asks_nothing_does_not_open_the_follow_up_window() {
+    let (mut p, ann) = connect_and_register(fast()).await;
+    assert!(ann.announce("Claude finished.").await);
+    loop {
+        match p.recv().await {
+            Message::Ping => p.send(&Message::Pong).await,
+            Message::AudioStop => break,
+            _ => {}
+        }
+    }
+    p.send(&Message::PlaybackDone { id: None }).await;
+    for _ in 0..200 {
+        if ann.is_available().await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(ann.is_available().await, "free again, not listening");
+    // Nothing asks the satellite for its microphone.
+    let end = tokio::time::Instant::now() + Duration::from_millis(500);
+    while let Ok(m) = tokio::time::timeout_at(end, p.recv()).await {
+        match m {
+            Message::Ping => p.send(&Message::Pong).await,
+            m => assert_ne!(m, Message::StreamStart),
+        }
+    }
 }
 
 #[tokio::test]

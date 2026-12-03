@@ -18,6 +18,7 @@ use clawdot_protocol::message::{
     AudioFormat, Capabilities, Hello, Indicator, MediaAction, Message, PROTOCOL_VERSION, Wake,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, DuplexStream, WriteHalf};
 use tokio::net::TcpStream;
@@ -267,6 +268,10 @@ where
     // ends the run. A progress phrase played while the assistant works would be that audio, and the real answer
     // would then arrive with no run behind it, so this transport plays none (REQ-ESP-008, REQ-AST-020).
     settings.progress_speech = false;
+    // The device runs the follow-up itself, so it is told with each reply whether the conversation goes on; the
+    // session says so as the reply starts (REQ-ESP-007, REQ-VOI-007).
+    let listen_after_reply = Arc::new(AtomicBool::new(false));
+    settings.listen_after_reply = Some(Arc::clone(&listen_after_reply));
     // A device that cannot play an announcement (no media server to fetch it from, or neither the announce
     // feature nor a media player to play it on) must not take one: the session would report it spoken, a ringing
     // timer would be dropped from the waiting queue as said, and a line meant for a speaker that can play it would
@@ -300,6 +305,7 @@ where
         reply_mode,
         info,
     );
+    bridge.listen_after_reply = listen_after_reply;
     let caps = Capabilities {
         wake_word: true,
         media_url: bridge.info.media_key.is_some(),
@@ -522,6 +528,8 @@ struct Bridge<IO> {
     t: Timing,
     info: Info,
     follow_up: bool,
+    /// Whether the reply now starting waits for an answer, set by the session (`Settings::listen_after_reply`).
+    listen_after_reply: Arc<AtomicBool>,
     media: Option<MediaStore>,
     reply_mode: ReplyMode,
     /// A voice run the device started.
@@ -563,6 +571,7 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             sat,
             t,
             follow_up,
+            listen_after_reply: Arc::new(AtomicBool::new(false)),
             media,
             reply_mode,
             run: None,
@@ -942,11 +951,14 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
         if let Some(run) = &mut self.run {
             run.stage = Stage::Speaking;
         }
-        let cont: &[(&str, &str)] = if self.follow_up {
-            &[("continue_conversation", "1")]
-        } else {
-            &[]
-        };
+        // Only a reply that waits for the user's answer keeps the conversation going; after any other the device
+        // goes back to waiting for the wake word (REQ-ESP-007, REQ-VOI-007).
+        let cont: &[(&str, &str)] =
+            if self.follow_up && self.listen_after_reply.load(Ordering::Acquire) {
+                &[("continue_conversation", "1")]
+            } else {
+                &[]
+            };
         self.ev(event::INTENT_END, cont).await?;
         self.ev(event::TTS_START, &[]).await
     }
@@ -1158,8 +1170,10 @@ impl<IO: AsyncRead + AsyncWrite + Unpin> Bridge<IO> {
             return self.sat_send(&Message::PlaybackDone { id: None }).await;
         };
         if self.info.flags & flags::ANNOUNCE != 0 {
-            let start_conversation =
-                self.follow_up && self.info.flags & flags::START_CONVERSATION != 0;
+            // The device listens after the announcement only when the line waits for an answer (REQ-ESP-010).
+            let start_conversation = self.follow_up
+                && self.listen_after_reply.load(Ordering::Acquire)
+                && self.info.flags & flags::START_CONVERSATION != 0;
             self.link
                 .send(&Msg::AnnounceRequest {
                     media_id: url,
@@ -1328,6 +1342,78 @@ mod discard_tests {
         b.on_session(Message::AudioStop).await.unwrap();
         assert!(b.out.is_none() && b.done_at.is_none(), "nothing is played");
         assert!(!b.discard, "the thrown-away reply ends the discard");
+    }
+}
+
+#[cfg(test)]
+mod follow_up_tests {
+    use super::*;
+
+    /// What the device was told at `INTENT_END` for one spoken reply, given whether follow-ups are on and whether
+    /// the session said the reply waits for an answer.
+    async fn intent_end_data(follow_up: bool, waits: bool) -> Vec<(String, String)> {
+        let (near, device) = tokio::io::duplex(1 << 20);
+        let (sat_io, _pipeline) = tokio::io::duplex(1 << 20);
+        let (_, sat_wr) = tokio::io::split(sat_io);
+        let info = Info {
+            friendly: "dot".into(),
+            flags: flags::VOICE_ASSISTANT | flags::API_AUDIO | flags::SPEAKER,
+            media_key: None,
+        };
+        let mut b = Bridge::new(
+            Link::plain(near),
+            sat_wr,
+            Timing::default(),
+            follow_up,
+            None,
+            ReplyMode::Whole,
+            info,
+        );
+        b.listen_after_reply.store(waits, Ordering::Release);
+        b.run = Some(Run {
+            stage: Stage::Thinking,
+        });
+        b.on_session(Message::AudioStart(AudioFormat::PCM_16K_MONO))
+            .await
+            .unwrap();
+        b.on_session(Message::AudioChunk {
+            format: AudioFormat::PCM_16K_MONO,
+            timestamp_ms: None,
+            payload: vec![1; 640],
+        })
+        .await
+        .unwrap();
+        b.on_session(Message::AudioStop).await.unwrap();
+        drop(b);
+        let mut dev = Link::plain(device);
+        while let Ok(Some(m)) = dev.recv().await {
+            if let Msg::VoiceEvent { kind, data } = m
+                && kind == event::INTENT_END
+            {
+                return data;
+            }
+        }
+        panic!("no INTENT_END was sent");
+    }
+
+    fn continues(data: &[(String, String)]) -> bool {
+        data.iter()
+            .any(|(k, v)| k == "continue_conversation" && v == "1")
+    }
+
+    // REQ-ESP-007, REQ-VOI-007: the device is asked to keep listening only after a reply that waits for an answer,
+    // and never when follow-ups are off.
+    #[tokio::test]
+    async fn req_esp_007_continue_conversation_only_when_the_reply_waits_for_an_answer() {
+        assert!(continues(&intent_end_data(true, true).await));
+        assert!(
+            !continues(&intent_end_data(true, false).await),
+            "a reply that asks nothing ends the conversation"
+        );
+        assert!(
+            !continues(&intent_end_data(false, true).await),
+            "follow-ups are off"
+        );
     }
 }
 

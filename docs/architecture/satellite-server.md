@@ -34,7 +34,7 @@ satellite ──playback-done──► core ──(follow-up window) stream-star
 | `wake`, or the `action` button | Opens listening: `set-indicator listening`, `stream-start`. |
 | Streams 16 kHz mono 16-bit `audio-chunk`s | Finds the end of the utterance; sends `stream-stop` and `set-indicator thinking`. |
 | (waits) | Transcribes, asks the assistant, speaks the reply a sentence at a time: `set-indicator speaking`, `audio-start`, `audio-chunk`s, `audio-stop`. |
-| `playback-done` | Opens the follow-up window (`stream-start`) so the user can answer without the wake word. |
+| `playback-done` | Opens the follow-up window (`stream-start`) so the user can answer without the wake word, when what played waits for an answer: a question (`ask_user`, a held action, or a reply ending with a question mark), an agent event that asks something or whose sender takes a spoken reply, or a ringing timer or alarm. After anything else the speaker waits for the wake word (REQ-VOI-007). |
 | `mute-changed` or the `mute` button | Stops capture, shows `muted`, ignores the wake word until unmuted. The `mute` button toggles and sends `set-mute`. |
 | Nothing for 20 s | Drops the connection. The core pings every 5 s; the satellite should reconnect with backoff. |
 
@@ -50,7 +50,7 @@ A satellite accepts one only when it is idle and unmuted, so an announcement nev
 plays into a muted room. If every satellite is busy or muted, the event stays queued and is retried a second later
 (nothing is marked announced until a satellite actually spoke it).
 The message is spoken as coming from the endpoint's spoken name (set by the administrator in the portal, else the endpoint's name), never from a label the sender gives itself. Fired timers are best effort: a busy satellite
-skips them, the console still shows them. After an announcement plays, the follow-up window opens, so the user can
+skips them, the console still shows them. After an announcement from an agent that takes a reply (or one that asks something) plays, the follow-up window opens, so the user can
 answer ("keep going and add tests") without the wake word, and the instruction goes to the agent bridge.
 
 ## Assistant effects

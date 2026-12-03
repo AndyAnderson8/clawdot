@@ -35,7 +35,8 @@ pub(super) type Work = Pin<Box<dyn Future<Output = Finished> + Send>>;
 /// What speech made outside a turn is for.
 pub(super) enum Purpose {
     /// An announcement from elsewhere in the program; the sender is told whether it was spoken.
-    Announcement(oneshot::Sender<bool>),
+    /// The flag: the line waits for the listener's answer (`Request::Speak::listen`).
+    Announcement(oneshot::Sender<bool>, bool),
     /// A phrase spoken while a turn works.
     Progress,
     /// The closing line of a realtime session. The session's end waits in `SessionState::finished` without
@@ -64,6 +65,20 @@ pub(super) struct Env<S, T> {
     /// The satellite declared it can play URLs.
     pub(super) media_url: bool,
     pub(super) started: Instant,
+}
+
+impl<S, T> Env<S, T> {
+    /// A reply is starting: tell a device that runs its own follow-up whether the window opens after it
+    /// (`Settings::listen_after_reply`). Called before the reply's first audio is sent, so the device reads it
+    /// in time.
+    pub(super) fn note_follow_up(&self, dialog: &crate::voice::Dialog) {
+        if let Some(flag) = &self.settings.listen_after_reply {
+            flag.store(
+                dialog.listens_after_reply(),
+                std::sync::atomic::Ordering::Release,
+            );
+        }
+    }
 }
 
 /// What one pass of the event loop asks the phases after it to do.
@@ -179,7 +194,7 @@ impl SessionState {
     /// phrase needs the turn.
     pub(super) fn drop_stale_synthesis(&mut self) {
         let stale = match self.synth.as_ref().map(|s| &s.purpose) {
-            Some(Purpose::Announcement(_)) => !(self.is_quiet() && self.rt.is_none()),
+            Some(Purpose::Announcement(..)) => !(self.is_quiet() && self.rt.is_none()),
             Some(Purpose::Progress) => {
                 self.dialog.is_muted() || (self.work.is_none() && self.finished.is_none())
             }

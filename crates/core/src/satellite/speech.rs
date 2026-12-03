@@ -24,9 +24,13 @@ where
                 let _ = answer.send(idle);
             }
             // The speech is made while the session goes on reading; `on_synthesized` plays it and answers.
-            Request::Speak { text, voice } if idle => {
+            Request::Speak {
+                text,
+                voice,
+                listen,
+            } if idle => {
                 st.synth = Some(Synth {
-                    purpose: Purpose::Announcement(answer),
+                    purpose: Purpose::Announcement(answer, listen),
                     work: self.synthesize(text, voice),
                 });
             }
@@ -46,9 +50,14 @@ where
         audio: Vec<Vec<i16>>,
     ) -> Result<(), String> {
         match purpose {
-            Purpose::Announcement(answer) => {
+            Purpose::Announcement(answer, listen) => {
                 let accepted = !audio.is_empty() && st.is_quiet() && st.rt.is_none();
                 if accepted {
+                    // Only a line that waits for an answer opens the follow-up window after it (REQ-VOI-007).
+                    if listen {
+                        st.dialog.expect_answer();
+                    }
+                    self.note_follow_up(&st.dialog);
                     st.dialog.on_reply_started();
                     duck(wr, &mut st.out.music).await?;
                     play_audio(wr, &audio).await?;

@@ -103,7 +103,7 @@ async fn a_full_spoken_turn() {
     // Two sentences, "Not much." and "(what is up)", each synthesised separately (100 samples per character).
     assert_eq!(audio, ("Not much.".len() + "(what is up)".len()) * 100);
 
-    // The satellite finished playing: the follow-up window opens.
+    // The satellite finished playing: the answer waits for a reply, so the follow-up window opens.
     p.send(&Message::PlaybackDone { id: None }).await;
     loop {
         match p.recv().await {
@@ -115,6 +115,41 @@ async fn a_full_spoken_turn() {
         }
     }
     assert_eq!(p.recv().await, Message::StreamStart);
+}
+
+// REQ-VOI-007: after an answer that asks nothing the conversation ends: the microphone is not reopened, and the
+// speaker waits for the wake word.
+#[tokio::test]
+async fn an_answer_that_asks_nothing_does_not_reopen_the_microphone() {
+    let (mut p, _h) = start_answering(fast(), "what time is it", "Three o'clock.", false);
+    p.hello(None, PROTOCOL_VERSION).await;
+    assert!(matches!(p.recv().await, Message::Welcome(_)));
+    p.send(&Message::Wake(Wake {
+        name: "hey".into(),
+        timestamp_ms: None,
+    }))
+    .await;
+    assert_eq!(p.recv().await, Message::SetIndicator(Indicator::Listening));
+    assert_eq!(p.recv().await, Message::StreamStart);
+    p.say(600).await;
+    loop {
+        match p.recv().await {
+            Message::Ping => p.send(&Message::Pong).await,
+            Message::AudioStop => break,
+            _ => {}
+        }
+    }
+    p.send(&Message::PlaybackDone { id: None }).await;
+    let end = tokio::time::Instant::now() + Duration::from_millis(500);
+    while let Ok(m) = tokio::time::timeout_at(end, p.recv()).await {
+        match m {
+            Message::Ping => p.send(&Message::Pong).await,
+            m => {
+                assert_ne!(m, Message::StreamStart, "the microphone is not reopened");
+                assert_ne!(m, Message::SetIndicator(Indicator::Listening));
+            }
+        }
+    }
 }
 
 #[tokio::test]

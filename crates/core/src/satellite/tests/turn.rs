@@ -69,8 +69,10 @@ async fn progress_speech_plays_while_the_turn_works_and_the_follow_up_waits_for_
                 let _ = tx.send("Checking the runs.".into());
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
+            // The answer waits for a reply, so the follow-up window opens after it (REQ-VOI-007).
             let _ = ask.reply.send(Answer {
                 say: "All done.".into(),
+                expects_reply: true,
                 ..Answer::default()
             });
         });
@@ -91,7 +93,7 @@ async fn progress_speech_plays_while_the_turn_works_and_the_follow_up_waits_for_
         "listening opened between the phrase and the answer: {second:?}"
     );
     assert_eq!(samples(&second), "All done.".len() * 100, "{second:?}");
-    // After the answer the follow-up window opens as before.
+    // After the answer, which waits for a reply, the follow-up window opens.
     p.send(&Message::PlaybackDone { id: None }).await;
     let after = until(&mut p, |m| *m == Message::StreamStart).await;
     assert!(after.contains(&Message::SetIndicator(Indicator::Listening)));

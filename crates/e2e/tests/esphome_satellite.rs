@@ -542,13 +542,36 @@ async fn req_esp_008_without_api_speaker_the_reply_is_a_url() {
     assert_eq!(kinds.last(), Some(&event::RUN_END));
 }
 
+// REQ-ESP-010, REQ-VOI-007: a one-way announcement that asks nothing does not start a conversation.
+#[tokio::test]
+async fn req_esp_010_a_one_way_announcement_does_not_start_a_conversation() {
+    let rig = rig(true).await;
+    let mut c = rig.ready(Spec::full()).await;
+    assert!(rig.announcer.announce("The build finished.").await);
+    let Msg::AnnounceRequest {
+        start_conversation, ..
+    } = c
+        .expect("an announce request", |m| {
+            matches!(m, Msg::AnnounceRequest { .. })
+        })
+        .await
+    else {
+        panic!()
+    };
+    assert!(!start_conversation, "nothing is waited for");
+}
+
 // REQ-ESP-010, REQ-ESP-011
 #[tokio::test]
 async fn req_esp_010_an_announcement_starts_a_conversation() {
     let mut rig = rig(true).await;
     let mut c = rig.ready(Spec::full()).await;
     assert!(rig.announcer.is_available().await);
-    assert!(rig.announcer.announce("The build finished.").await);
+    assert!(
+        rig.announcer
+            .announce_and_listen("The build finished.")
+            .await
+    );
 
     let Msg::AnnounceRequest {
         media_id,
@@ -931,8 +954,10 @@ mod streamed {
         tokio::spawn(async move {
             while let Some(ask) = rx.recv().await {
                 let _ = asked_tx.send(ask.text.clone());
+                // The reply waits for an answer, so the follow-up window opens after it (REQ-VOI-007).
                 let _ = ask.reply.send(Answer {
                     say: S.join(" "),
+                    expects_reply: true,
                     ..Answer::default()
                 });
             }
