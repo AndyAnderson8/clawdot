@@ -517,7 +517,22 @@ impl Connector {
     /// # Errors
     /// [`DialError`] saying which step failed.
     pub async fn dial(&self, endpoint: &Endpoint) -> Result<Box<dyn Io>, DialError> {
-        let tcp = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
+        // The name is resolved here, and link-local answers are dropped before anything connects: nothing the device
+        // talks to lives there except a cloud metadata service, and a URL from the portal (a provider, a connection
+        // to test) must not be able to reach it under any spelling of the address or any DNS name (REQ-SEC-001).
+        let resolved: Vec<std::net::SocketAddr> =
+            tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port))
+                .await
+                .map_err(DialError::Connect)?
+                .filter(|a| !crate::netpolicy::is_link_local(a.ip()))
+                .collect();
+        if resolved.is_empty() {
+            return Err(DialError::Connect(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "link-local addresses (169.254.0.0/16, fe80::/10) are never contacted",
+            )));
+        }
+        let tcp = TcpStream::connect(&resolved[..])
             .await
             .map_err(DialError::Connect)?;
         #[cfg(feature = "tls")]
@@ -769,6 +784,28 @@ mod tests {
         assert!(head.contains("anthropic-version: 2026-10-21"), "{head}");
         assert!(head.contains("anthropic-beta: thinking-binding-controls-2026-08-01,server-side-fallback-2026-07-01"), "{head}");
         assert!(head.contains("\"block_binding\""), "{head}");
+    }
+
+    // REQ-SEC-001: no URL reaches a link-local address (a cloud metadata service), however it is spelt.
+    #[tokio::test]
+    async fn link_local_addresses_are_never_dialled() {
+        let c = Connector::new().unwrap();
+        for url in [
+            "http://169.254.169.254/latest",
+            "http://2852039166/",
+            "http://169.254.0.1:8080/v1",
+        ] {
+            let e = c.dial(&Endpoint::parse(url).unwrap()).await.err().unwrap();
+            assert!(e.to_string().contains("link-local"), "{url}: {e}");
+        }
+        // Loopback and the home network still work (a local model server, a speech server on the LAN).
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(
+            c.dial(&Endpoint::parse(&format!("http://127.0.0.1:{port}/v1")).unwrap())
+                .await
+                .is_ok()
+        );
     }
 
     const SSE: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: PROCESSING\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2,\"cost\":0.001}}\n\ndata: [DONE]\n\n";
