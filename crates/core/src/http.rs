@@ -103,6 +103,7 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send,
 ) -> io::Result<()> {
     let slots = Arc::new(Semaphore::new(opts.max_connections));
+    let held = Arc::new(Held::default());
     let streams = Arc::new(AtomicUsize::new(0));
     let per_ip = IpLimiter::new(opts.max_per_ip);
     tokio::pin!(shutdown);
@@ -118,25 +119,172 @@ pub async fn serve(
             drop(stream);
             continue;
         };
-        let Ok(permit) = Arc::clone(&slots).try_acquire_owned() else {
-            drop(stream);
-            continue;
+        // Every slot taken: close the connection that has been idle longest, if one is idle, and give its slot to
+        // this one (REQ-SEC-031). Sockets that say nothing then cannot keep a newcomer out, however many sources
+        // open them.
+        let permit = match Arc::clone(&slots).try_acquire_owned() {
+            Ok(p) => p,
+            Err(_) if held.evict_idlest() => {
+                match tokio::time::timeout(EVICT_WAIT, Arc::clone(&slots).acquire_owned()).await {
+                    Ok(Ok(p)) => p,
+                    _ => {
+                        drop(stream);
+                        continue;
+                    }
+                }
+            }
+            Err(_) => {
+                drop(stream);
+                continue;
+            }
         };
+        let slot = held.add();
         let core = Arc::clone(&core);
         let streams = Arc::clone(&streams);
+        let held = Arc::clone(&held);
         let peer = peer.ip();
         tokio::spawn(async move {
             let _permit = permit;
             let _ip_guard = ip_guard;
+            let watched = Arc::clone(&slot);
+            let clock = Arc::clone(&held);
             let service = service_fn(move |req| {
-                route(Arc::clone(&core), Arc::clone(&streams), opts, peer, req)
+                let busy = Busy::begin(&watched, &clock);
+                let answer = route(Arc::clone(&core), Arc::clone(&streams), opts, peer, req);
+                async move {
+                    let Ok(resp) = answer.await;
+                    Ok::<_, Infallible>(resp.map(|body| BusyBody { body, _busy: busy }.boxed()))
+                }
             });
             let conn = http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(opts.header_timeout)
                 .serve_connection(TokioIo::new(stream), service);
-            let _ = conn.await;
+            tokio::select! {
+                _ = conn => {}
+                () = slot.evicted.notified() => {}
+            }
+            held.remove(&slot);
         });
+    }
+}
+
+/// How long a new connection waits for the slot of the connection it closed.
+const EVICT_WAIT: Duration = Duration::from_millis(250);
+
+/// One open connection, as the accept loop sees it.
+#[derive(Debug)]
+struct Slot {
+    /// Requests being answered on it; a response whose body is still being sent counts (a reply stream does for
+    /// as long as it runs).
+    busy: AtomicUsize,
+    /// When it last became idle (accepted, or its last response was sent), in ms since the server started.
+    idle_since: std::sync::atomic::AtomicU64,
+    /// Told to close.
+    evicted: tokio::sync::Notify,
+}
+
+/// The open connections, to find the one to close when every slot is taken (REQ-SEC-031). Holds at most
+/// `max_connections` entries.
+#[derive(Debug)]
+struct Held {
+    started: std::time::Instant,
+    open: std::sync::Mutex<Vec<Arc<Slot>>>,
+}
+
+impl Default for Held {
+    fn default() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            open: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl Held {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn list(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Slot>>> {
+        self.open
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn add(&self) -> Arc<Slot> {
+        let slot = Arc::new(Slot {
+            busy: AtomicUsize::new(0),
+            idle_since: std::sync::atomic::AtomicU64::new(self.now_ms()),
+            evicted: tokio::sync::Notify::new(),
+        });
+        self.list().push(Arc::clone(&slot));
+        slot
+    }
+
+    fn remove(&self, slot: &Arc<Slot>) {
+        self.list().retain(|s| !Arc::ptr_eq(s, slot));
+    }
+
+    /// Tell the connection that has been idle longest (no request, or none since its last response) to close.
+    /// False when every connection is busy answering.
+    fn evict_idlest(&self) -> bool {
+        let mut open = self.list();
+        let victim = open
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.busy.load(Ordering::SeqCst) == 0)
+            .min_by_key(|(_, s)| s.idle_since.load(Ordering::SeqCst))
+            .map(|(i, _)| i);
+        let Some(i) = victim else {
+            return false;
+        };
+        let slot = open.swap_remove(i);
+        slot.evicted.notify_one();
+        true
+    }
+}
+
+/// Marks a connection busy from a request's arrival until its response body has been sent or dropped.
+struct Busy(Arc<Slot>, Arc<Held>);
+
+impl Busy {
+    fn begin(slot: &Arc<Slot>, held: &Arc<Held>) -> Self {
+        slot.busy.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(slot), Arc::clone(held))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.idle_since.store(self.1.now_ms(), Ordering::SeqCst);
+        self.0.busy.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A response body that keeps its connection marked busy until it is sent or dropped.
+struct BusyBody {
+    body: BoxBody<Bytes, Infallible>,
+    _busy: Busy,
+}
+
+impl Body for BusyBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
     }
 }
 
