@@ -429,13 +429,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [now, status]
+                required: [now, status, hive]
                 properties:
                   now: { type: integer, description: "Unix seconds." }
                   status:
                     oneOf:
                       - $ref: "#/components/schemas/Status"
                       - type: "null"
+                  hive:
+                    type: boolean
+                    description: |
+                      Whether this speaker looks for other speakers. When false, `GET /api/hive/peers` answers 404,
+                      so the page does not ask.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }

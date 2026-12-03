@@ -1324,7 +1324,7 @@ async fn model_and_voice_lists_need_the_administrator_and_explain_what_is_missin
     );
 }
 
-// REQ-HIV-002. The hive state is process-wide, so this is the only test that starts it.
+// REQ-HIV-002, REQ-CFG-088. The hive state is process-wide, so this is the only test that starts it.
 #[tokio::test]
 async fn hive_peers_is_administrator_only_and_holds_no_secret() {
     let p = start(true).await;
@@ -1336,6 +1336,11 @@ async fn hive_peers_is_administrator_only_and_holds_no_secret() {
     assert_eq!(
         call(&p, "GET", "/api/hive/peers", &session, "").await.0,
         404
+    );
+    // REQ-CFG-088: the status says so, so the page need not ask.
+    assert_eq!(
+        call(&p, "GET", "/api/status", &session, "").await.1["hive"],
+        false
     );
     #[cfg(feature = "hive")]
     {
@@ -1353,6 +1358,10 @@ async fn hive_peers_is_administrator_only_and_holds_no_secret() {
         let (s, v) = call(&p, "GET", "/api/hive/peers", &session, "").await;
         assert_eq!(s, 200, "{v}");
         assert_eq!(v["self"]["name"], "Test Dot");
+        assert_eq!(
+            call(&p, "GET", "/api/status", &session, "").await.1["hive"],
+            true
+        );
         assert_eq!(v["self"]["id"].as_str().unwrap().len(), 64);
         assert_eq!(v["self"]["port"], 3335);
         assert_eq!(v["discovery"], "off");

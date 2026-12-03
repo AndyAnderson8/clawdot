@@ -27,6 +27,8 @@ export interface AppState {
   /** Bumped to make every open tab fetch its own data again. */
   tick: number;
   toast: { text: string; bad: boolean };
+  /** Whether the device looks for other speakers; null until it has said (REQ-CFG-088). */
+  hive: boolean | null;
 }
 
 let state: AppState = {
@@ -46,6 +48,7 @@ let state: AppState = {
   fresh: {},
   tick: 0,
   toast: { text: "", bad: false },
+  hive: null,
 };
 const subscribers = new Set<() => void>();
 
@@ -174,9 +177,9 @@ export function fail(x: unknown): void {
 // ----- loading -----
 
 export async function loadCore(): Promise<void> {
-  const st = await api<{ status: Status }>("GET", "/api/status");
+  const st = await api<{ status: Status; hive?: boolean }>("GET", "/api/status");
   const ov = await api<Overview>("GET", "/api/overview");
-  set({ status: st.status, overview: ov });
+  set({ status: st.status, overview: ov, hive: typeof st.hive === "boolean" ? st.hive : null });
 }
 
 /** Refresh the shared data, then tell the open tab to refresh its own. */
@@ -293,5 +296,5 @@ export function adopt(next: Settings, remount = false): Settings {
 
 /** Forget everything the last session held (webhook tokens, settings, listings), so the next sign-in starts clean. */
 export function signedOut(): void {
-  set({ fresh: {}, settings: null, ext: null, overview: null, status: null });
+  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, hive: null });
 }

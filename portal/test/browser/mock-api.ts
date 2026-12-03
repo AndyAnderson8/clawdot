@@ -509,6 +509,8 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
             quiet_hours: { active: false },
             ...(st["statusExtra"] as Json | undefined),
           },
+          // Like the device: whether it looks for other speakers (REQ-CFG-088).
+          hive: !!st["hive"],
         });
       if (m === "GET" && path === "/api/overview")
         return send(200, { now: now(), endpoints: st["endpoints"], events: st["events"] });
