@@ -53,7 +53,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "clawdot-bridge"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-protocol",
  "serde_json",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-protocol",
  "flate2",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-device"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-device",
  "clawdot-protocol",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-device-conformance"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-device",
  "clawdot-protocol",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-e2e"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-bridge",
  "clawdot-core",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-eval"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-core",
  "serde",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "clawdot-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -133,14 +133,14 @@ dependencies = [
 
 [[package]]
 name = "clawdot-satellite"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clawdot-protocol",
 ]
 
 [[package]]
 name = "clawdot-wake"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "cpufeatures"
