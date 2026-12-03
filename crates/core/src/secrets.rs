@@ -21,6 +21,10 @@ pub const SCHEMA: u32 = 1;
 /// The name the language-model key is kept under.
 pub const LLM_KEY: &str = "llm_key";
 
+/// The address of the language-model service the stored [`LLM_KEY`] was checked against. It is not a secret; it binds
+/// the key to that one service, so a key kept for one provider is never sent to another (REQ-CFG-082).
+pub const LLM_KEY_URL: &str = "llm_key_url";
+
 /// The name the realtime voice key is kept under.
 pub const REALTIME_KEY: &str = "realtime_key";
 /// The name the speech-service key is kept under (REQ-VOI-023).
@@ -92,24 +96,100 @@ impl Secrets {
     /// # Errors
     /// A plain reason when the value cannot be a key or the file cannot be written.
     pub fn set(&self, name: &str, value: &str) -> Result<(), String> {
-        let value = value.trim();
-        if value.is_empty() {
-            return Err("Paste the key first.".into());
+        let value = checked_key(value)?;
+        self.update(false, |all| {
+            all.insert(name.to_owned(), value.to_owned());
+        })
+    }
+
+    /// Store the language-model key together with the address of the service it is for (REQ-CFG-082). From then on
+    /// the key is only ever sent to that service ([`Secrets::llm_key_for`]).
+    ///
+    /// # Errors
+    /// As [`Secrets::set`].
+    pub fn set_llm_key(&self, value: &str, url: &str) -> Result<(), String> {
+        let value = checked_key(value)?;
+        let url = service_id(url);
+        if url.is_empty() {
+            return Err("Choose a provider first.".into());
         }
-        if value.chars().count() > MAX_KEY
-            || value.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err("A key is one line of letters, digits and dashes, with no spaces.".into());
+        self.update(false, |all| {
+            all.insert(LLM_KEY.to_owned(), value.to_owned());
+            all.insert(LLM_KEY_URL.to_owned(), url);
+        })
+    }
+
+    /// Forget the language-model key and the service it was for.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn clear_llm_key(&self) -> Result<(), String> {
+        self.update(true, |all| {
+            all.remove(LLM_KEY);
+            all.remove(LLM_KEY_URL);
+        })
+    }
+
+    /// The language-model key, only if it was stored for the service at `url`. A key stored for another service, or
+    /// one that names no service, is never handed out for this one.
+    #[must_use]
+    pub fn llm_key_for(&self, url: &str) -> Option<String> {
+        let bound = self.get(LLM_KEY_URL)?;
+        (!url.trim().is_empty() && service_id(&bound) == service_id(url))
+            .then(|| self.get(LLM_KEY))
+            .flatten()
+    }
+
+    /// The address the language-model key was stored for, as it was stored (not a secret).
+    #[must_use]
+    pub fn llm_key_url(&self) -> Option<String> {
+        self.get(LLM_KEY)?;
+        self.get(LLM_KEY_URL)
+    }
+
+    /// A key stored by an older version names no service: bind it to `url`, the service that was saved alongside it,
+    /// so it keeps working there and nowhere else. Does nothing when there is no key, it is already bound, or `url`
+    /// is empty.
+    ///
+    /// # Errors
+    /// When the file cannot be written.
+    pub fn bind_llm_key(&self, url: &str) -> Result<(), String> {
+        if self.get(LLM_KEY).is_none() || self.get(LLM_KEY_URL).is_some() || url.trim().is_empty() {
+            return Ok(());
         }
+        let url = service_id(url);
+        self.update(false, |all| {
+            if all.contains_key(LLM_KEY) && !all.contains_key(LLM_KEY_URL) {
+                all.insert(LLM_KEY_URL.to_owned(), url);
+            }
+        })
+    }
+
+    /// Re-read the file, change it with `f`, write it back and keep the result in memory, all under the lock.
+    /// `removing` says what the change is, for the message when it cannot be written (and with nowhere to keep keys,
+    /// removing one is done already).
+    fn update(
+        &self,
+        removing: bool,
+        f: impl FnOnce(&mut BTreeMap<String, String>),
+    ) -> Result<(), String> {
         let Some(store) = self.store.as_ref() else {
-            return Err("This ClawDot has nowhere to keep a key.".into());
+            return if removing {
+                Ok(())
+            } else {
+                Err("This ClawDot has nowhere to keep a key.".into())
+            };
         };
         let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
         let mut all = Self::load_for_update(store)?;
-        all.insert(name.to_owned(), value.to_owned());
-        store
-            .save(&all)
-            .map_err(|e| format!("The key could not be saved: {e}"))?;
+        let before = all.clone();
+        f(&mut all);
+        if all != before {
+            store.save(&all).map_err(|e| {
+                let done = if removing { "removed" } else { "saved" };
+                format!("The key could not be {done}: {e}")
+            })?;
+        }
         keys.0 = all;
         Ok(())
     }
@@ -132,18 +212,9 @@ impl Secrets {
     /// # Errors
     /// When the file cannot be written.
     pub fn clear(&self, name: &str) -> Result<(), String> {
-        let Some(store) = self.store.as_ref() else {
-            return Ok(());
-        };
-        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut all = Self::load_for_update(store)?;
-        if all.remove(name).is_some() {
-            store
-                .save(&all)
-                .map_err(|e| format!("The key could not be removed: {e}"))?;
-        }
-        keys.0 = all;
-        Ok(())
+        self.update(true, |all| {
+            all.remove(name);
+        })
     }
 
     /// The masked hint of the stored secret called `name`, if there is one.
@@ -151,6 +222,42 @@ impl Secrets {
     pub fn hint(&self, name: &str) -> Option<String> {
         self.get(name).map(|k| mask(&k))
     }
+}
+
+/// A key as pasted, trimmed, or the reason it cannot be one.
+fn checked_key(value: &str) -> Result<&str, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("Paste the key first.".into());
+    }
+    if value.chars().count() > MAX_KEY || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("A key is one line of letters, digits and dashes, with no spaces.".into());
+    }
+    Ok(value)
+}
+
+/// A service address in one spelling, for comparing two: trimmed, without trailing slashes, and with the scheme and
+/// host in lower case (the path keeps its case). `https://API.example.com/v1/` and `https://api.example.com/v1` are
+/// the same service.
+#[must_use]
+pub fn service_id(url: &str) -> String {
+    let u = url.trim().trim_end_matches('/');
+    let Some((scheme, rest)) = u.split_once("://") else {
+        return u.to_owned();
+    };
+    let (host, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    format!(
+        "{}://{}{path}",
+        scheme.to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    )
+}
+
+/// Whether two addresses name the same service (see [`service_id`]).
+#[must_use]
+pub fn same_service(a: &str, b: &str) -> bool {
+    !a.trim().is_empty() && service_id(a) == service_id(b)
 }
 
 /// The first and last few characters of a key, with the middle left out. A short key shows less, so the hint never gives
@@ -280,6 +387,65 @@ mod tests {
         assert!(s.set(LLM_KEY, "sk-again-0123456789").is_err());
         assert!(s.get(LLM_KEY).is_none());
         assert!(s.get(SPEECH_KEY).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // REQ-CFG-082: a language-model key is bound to the service it was stored for.
+    #[test]
+    fn a_language_model_key_is_only_handed_out_for_its_own_service() {
+        let dir =
+            std::env::temp_dir().join(format!("clawdot-secrets-bound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Secrets::in_dir(&dir);
+        assert!(
+            s.set_llm_key("sk-or-0123456789", " ").is_err(),
+            "a key needs a service"
+        );
+        s.set_llm_key("sk-or-0123456789", "https://OpenRouter.ai/api/v1/")
+            .unwrap();
+        for same in [
+            "https://openrouter.ai/api/v1",
+            " HTTPS://openrouter.AI/api/v1// ",
+        ] {
+            assert_eq!(
+                s.llm_key_for(same).as_deref(),
+                Some("sk-or-0123456789"),
+                "{same}"
+            );
+        }
+        for other in [
+            "https://api.openai.com/v1",
+            "https://openrouter.ai/api/v2",
+            "https://openrouter.ai.evil/api/v1",
+            "",
+        ] {
+            assert_eq!(s.llm_key_for(other), None, "{other}");
+        }
+        assert_eq!(
+            s.llm_key_url().as_deref(),
+            Some("https://openrouter.ai/api/v1")
+        );
+        // Kept across a restart.
+        let again = Secrets::in_dir(&dir);
+        assert!(again.llm_key_for("https://openrouter.ai/api/v1").is_some());
+        again.clear_llm_key().unwrap();
+        assert!(again.get(LLM_KEY).is_none() && again.get(LLM_KEY_URL).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // REQ-CFG-082: a key an older version stored names no service; it is used nowhere until it is bound.
+    #[test]
+    fn an_older_unbound_key_is_bound_to_the_saved_service() {
+        let dir = std::env::temp_dir().join(format!("clawdot-secrets-bind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Secrets::in_dir(&dir);
+        s.set(LLM_KEY, "sk-old-0123456789").unwrap();
+        assert_eq!(s.llm_key_for("https://api.openai.com/v1"), None);
+        s.bind_llm_key("https://openrouter.ai/api/v1").unwrap();
+        assert!(s.llm_key_for("https://openrouter.ai/api/v1").is_some());
+        // Binding again never moves a bound key.
+        s.bind_llm_key("https://api.openai.com/v1").unwrap();
+        assert_eq!(s.llm_key_for("https://api.openai.com/v1"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
