@@ -184,7 +184,8 @@ impl Dialog {
         }
         self.muted = muted;
         if muted {
-            self.endpointer.reset();
+            // The tuned endpointer, not a follow-up window's longer one (REQ-VOI-025).
+            self.endpointer = Endpointer::new(self.cfg.vad);
             self.interrupt = None;
             if self.phase == Phase::Listening {
                 self.phase = Phase::Idle;
@@ -195,8 +196,11 @@ impl Dialog {
         }
     }
 
+    /// Listening opened by the wake word or the action button. The endpointer is made afresh from the tuned
+    /// values: a follow-up window replaced it with one that waits longer for speech, and that wait must not
+    /// carry over into later listens (REQ-VOI-025).
     fn start_listening(&mut self) {
-        self.endpointer.reset();
+        self.endpointer = Endpointer::new(self.cfg.vad);
         self.phase = Phase::Listening;
     }
 
@@ -635,6 +639,41 @@ mod tests {
         assert!(!d.listens_after_reply());
         d.on_reply_started();
         assert_eq!(d.on_playback_done(), Step::Nothing);
+    }
+
+    // REQ-VOI-025, REQ-VOI-007: a wake-word listen after a follow-up window gives up after the tuned no-speech
+    // time, not after the follow-up window's longer one.
+    #[test]
+    fn a_wake_word_listen_after_a_follow_up_keeps_the_tuned_no_speech_time() {
+        let mut d = Dialog::new(Config::default());
+        d.on_wake();
+        assert!(matches!(speak_into(&mut d, 0), Step::Utterance(_)));
+        d.expect_answer();
+        d.on_reply_started();
+        assert_eq!(d.on_playback_done(), Step::Cue(Cue::Listening));
+        assert!(
+            matches!(speak_into(&mut d, 0), Step::Utterance(_)),
+            "the answer"
+        );
+        d.on_reply_started();
+        assert_eq!(
+            d.on_playback_done(),
+            Step::Nothing,
+            "the conversation is over"
+        );
+        // A new conversation with the wake word, and nobody speaks: the error cue comes after 6 s.
+        assert_eq!(d.on_wake(), Step::Cue(Cue::Wake));
+        let mut gave_up_at = None;
+        for (i, c) in silence(10_000).chunks(320).enumerate() {
+            if d.on_audio(0, c) == Step::Cue(Cue::Error) {
+                gave_up_at = Some((i + 1) * 20);
+                break;
+            }
+        }
+        assert!(
+            gave_up_at.is_some_and(|ms| (5_900..=6_100).contains(&ms)),
+            "gave up at {gave_up_at:?} ms; no_speech_ms is 6000"
+        );
     }
 
     #[test]
