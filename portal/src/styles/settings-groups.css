@@ -2,19 +2,6 @@
 .tabs .navhead {
   display: none;
 }
-.showall {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-2);
-  margin: var(--spacing-3) 0 0;
-  padding: 0 var(--spacing-3);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-}
-.showall input {
-  margin-top: 0.2rem;
-}
 @media (min-width: 56rem) {
   .settings .tabs .navhead {
     display: block;
