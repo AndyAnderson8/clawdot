@@ -7,11 +7,11 @@ export async function features(c: Ctx): Promise<void> {
     "Features (a section of Settings): switches turn abilities on and off right away; the old address still works",
     async () => {
       await open("open", "#/settings/features");
-      await b.until(`T.all('.features .feature').length === 5`, "five features");
+      await b.until(`T.all('.features .feature').length === 4`, "four features");
       await shot("features");
       await eq(
         `T.all('.feature h3').map((h) => h.textContent)`,
-        ["Remember things", "Say the plan first", "Say what it is doing", "Check for updates", "Practice mode"],
+        ["Remember things", "Say the plan first", "Say what it is doing", "Practice mode"],
         "in plain words",
       );
       await open("open", "#/features");
@@ -21,7 +21,7 @@ export async function features(c: Ctx): Promise<void> {
       );
       await eq(`T.q('#tab-settings').getAttribute('aria-current')`, "page", "under Settings in the menu");
       await open("open", "#/settings/features");
-      await b.until(`T.all('.features .feature').length === 5`, "back on the section");
+      await b.until(`T.all('.features .feature').length === 4`, "back on the section");
       await eq(
         `T.all('.feature input.switch').every((i) => i.getAttribute('aria-describedby'))`,
         true,

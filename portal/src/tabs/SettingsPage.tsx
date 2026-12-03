@@ -4,7 +4,7 @@ import { api, keep, ApiError } from "../api.ts";
 import { restartText, type SettingSpec } from "../forms.ts";
 import { attempt, fail, get, say, set, signedOut, start, sv, useApp } from "../store.ts";
 import { zoneName } from "../time.ts";
-import type { HardwareInfo, Settings as SettingsData } from "../types.ts";
+import type { Settings as SettingsData } from "../types.ts";
 import { About } from "./About.tsx";
 import { Sources } from "./Connections.tsx";
 import { Notes } from "./Notes.tsx";
@@ -15,8 +15,6 @@ import { TestSpeaker } from "./TestSpeaker.tsx";
 import { FeaturesSection } from "./Features.tsx";
 import { Skills } from "./Skills.tsx";
 import { HardwareCard } from "./HardwareCard.tsx";
-import { Lights } from "./Lights.tsx";
-import { Planned } from "./Planned.tsx";
 import { SavedKey } from "./SavedKey.tsx";
 import { Speakers } from "./Speakers.tsx";
 import { Themes } from "./Themes.tsx";
@@ -628,12 +626,6 @@ interface Section {
   label: string;
   group: string;
   view: (p: { s: SettingsData }) => JSX.Element;
-  /** The device must have this for the section to be useful; otherwise it is listed only when asked for. */
-  needs?: (hw: HardwareInfo) => boolean;
-  /** What to say when the device lacks what it needs. */
-  why?: string;
-  /** Not built yet: shown (as a plan) only when asked for. */
-  planned?: boolean;
 }
 const GROUPS = ["Basics", "Assistant", "Integrations", "System"] as const;
 export const SECTIONS: [Section, ...Section[]] = [
@@ -646,90 +638,20 @@ export const SECTIONS: [Section, ...Section[]] = [
   { id: "skills", label: "Skills", group: "Assistant", view: SkillsSection },
   { id: "memory", label: "Memory", group: "Assistant", view: Notes },
   { id: "media", label: "Media", group: "Integrations", view: MediaSettings },
-  {
-    id: "lights",
-    label: "Lights",
-    group: "Integrations",
-    view: Lights,
-    needs: (hw) => hw.parts.leds,
-    why: "No light ring was found on this device, so these settings would do nothing here.",
-  },
   { id: "webhooks", label: "Webhooks", group: "Integrations", view: Notifications },
   { id: "speakers", label: "Speakers", group: "Integrations", view: Speakers },
-  {
-    id: "homeassistant",
-    label: "Home Assistant",
-    group: "Integrations",
-    view: () => (
-      <Planned
-        title="Home Assistant"
-        text="Use your Home Assistant devices and automations from the assistant. Until this is built in, add Home Assistant as a tool source on the Tools page."
-      />
-    ),
-    planned: true,
-  },
-  {
-    id: "zigbee",
-    label: "Zigbee",
-    group: "Integrations",
-    view: () => (
-      <Planned
-        title="Zigbee"
-        text="Pair and control Zigbee lights, plugs and sensors directly, with no hub. It needs a Zigbee adapter, such as a USB stick."
-      />
-    ),
-    needs: (hw) => hw.parts.usb_serial,
-    why: "No USB serial adapter was found, so there is no Zigbee adapter to use.",
-    planned: true,
-  },
-  {
-    id: "intercom",
-    label: "Intercom",
-    group: "Integrations",
-    view: () => <Planned title="Intercom" text="Talk between the speakers in your home." />,
-    planned: true,
-  },
   { id: "security", label: "Security", group: "System", view: Security },
   { id: "about", label: "About", group: "System", view: About },
 ];
 
-/** The sections to list: those the device can use, and the rest only when asked for. */
-export function visibleSections(hw: HardwareInfo | undefined, showAll: boolean): Section[] {
-  return SECTIONS.filter((x) => showAll || (!x.planned && (!hw || !x.needs || x.needs(hw))));
-}
-
-const SHOW_ALL = "clawdot-show-unavailable";
-function showAllPref(): boolean {
-  try {
-    return localStorage.getItem(SHOW_ALL) === "1";
-  } catch {
-    return false;
-  }
-}
-
 /** Everything you set once: a list of sections down the side, in groups, and the chosen one beside it. */
 export function SettingsPage(props: { sub: string }): JSX.Element {
   const s = useApp();
-  const [showAll, setShowAll] = useState(showAllPref());
   const alias: Record<string, string> = { inputs: "webhooks", notifications: "webhooks", safety: "assistant" };
   const sub = alias[props.sub] ?? props.sub;
   const active = SECTIONS.find((x) => x.id === sub) ?? SECTIONS[0];
   const need = s.settings?.restart_needed ?? [];
   const View = active.view;
-  const hw = s.status?.hardware;
-  // The open section is always in the list, even if the device cannot use it.
-  const shown = new Set(visibleSections(hw, showAll));
-  shown.add(active);
-  const list = SECTIONS.filter((x) => shown.has(x));
-  const lacking = hw && active.needs && !active.needs(hw) ? (active.why ?? "This device lacks a part this needs.") : "";
-  const toggle = (on: boolean) => {
-    setShowAll(on);
-    try {
-      localStorage.setItem(SHOW_ALL, on ? "1" : "0");
-    } catch {
-      /* the choice lasts until the page is closed */
-    }
-  };
   return (
     <div class="page">
       <header class="pagehead">
@@ -739,7 +661,7 @@ export function SettingsPage(props: { sub: string }): JSX.Element {
       <div class="settings">
         <nav aria-label="Settings sections" class="tabs">
           {GROUPS.map((g) => {
-            const items = list.filter((x) => x.group === g);
+            const items = SECTIONS.filter((x) => x.group === g);
             return items.length ? (
               <Fragment key={g}>
                 <span class="navhead">{g}</span>
@@ -751,10 +673,6 @@ export function SettingsPage(props: { sub: string }): JSX.Element {
               </Fragment>
             ) : null;
           })}
-          <label class="showall">
-            <input id="showall" type="checkbox" checked={showAll} onChange={(e) => toggle(e.currentTarget.checked)} />
-            Show settings this device cannot use
-          </label>
         </nav>
         <section class="pane stack" id="pane" aria-label={active.label}>
           {need.length ? (
@@ -765,11 +683,6 @@ export function SettingsPage(props: { sub: string }): JSX.Element {
                 ClawDot cannot restart itself safely from this page. Restart it on the device the way you start it: with
                 whatever runs it (a service manager or a supervisor script), or stop the program and start it again.
               </p>
-            </div>
-          ) : null}
-          {lacking ? (
-            <div class="soon" role="status" id="lacking">
-              <p>{lacking}</p>
             </div>
           ) : null}
           {s.settings ? <View key={s.settingsRev} s={s.settings} /> : <p class="empty">Loading the settings.</p>}

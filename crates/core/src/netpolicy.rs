@@ -12,8 +12,7 @@
 //! discovery, so a peer that setup accepts (a laptop on Tailscale, say) is never refused as a plain-http model
 //! server.
 //!
-//! Two outbound clients deliberately follow a different rule: the updater is stricter (https, or loopback for
-//! its tests) and the MCP and HTTP-tool clients are looser (the administrator names the server and the tool).
+//! The MCP and HTTP-tool clients deliberately follow a looser rule: the administrator names the server and the tool.
 
 use crate::transport::Endpoint;
 use std::net::IpAddr;

@@ -3,9 +3,7 @@
 
 use crate::audit::ActionPolicy;
 use crate::cli::Cli;
-use crate::config::{
-    AgentConfig, Config, DeviceConfig, SatelliteConfig, SpeechConfig, UpdatesConfig,
-};
+use crate::config::{AgentConfig, Config, DeviceConfig, SatelliteConfig, SpeechConfig};
 use crate::env::Env;
 #[cfg(feature = "esphome-satellite")]
 use crate::esphome_cfg::EsphomeConfig;
@@ -66,7 +64,6 @@ const FILE_KEYS: &[FileKey] = &[
     key("plan_speech", "/agent/plan_speech"),
     key("progress_speech", "/agent/progress_speech"),
     key("notes", "/agent/notes"),
-    key("update_check", "/updates/check"),
     key("max_actions_per_day", "/limits/max_actions_per_day"),
     key("max_costly_per_day", "/limits/max_costly_per_day"),
     key("dry_run", "/limits/dry_run"),
@@ -102,7 +99,6 @@ fn settings_view(c: &Config) -> serde_json::Value {
         "limits": c.limits,
         "agent": c.agent,
         "speech": c.speech,
-        "updates": c.updates,
         "voice": c.voice,
     })
 }
@@ -156,7 +152,6 @@ pub struct Resolved {
     pub mcp: Vec<ServerDef>,
     pub stations: Vec<Station>,
     pub satellite: SatelliteConfig,
-    pub updates: UpdatesConfig,
     /// What the device is called and which parts it has that cannot be seen (the `device` section).
     pub device: DeviceConfig,
     #[cfg(feature = "esphome-satellite")]
@@ -187,6 +182,7 @@ fn retired_key_warnings(c: &Config) -> Vec<String> {
             "limits.max_requests_per_day",
             c.limits.max_requests_per_day.is_some(),
         ),
+        ("updates", c.updates.is_some()),
     ];
     present
         .into_iter()
@@ -306,7 +302,6 @@ pub fn resolve(
         mcp: file.mcp,
         stations: file.stations,
         satellite: file.satellite,
-        updates: file.updates,
         device: file.device,
         #[cfg(feature = "esphome-satellite")]
         esphome: file.esphome,
@@ -422,6 +417,14 @@ mod tests {
         let one = run(r#"{"limits": {"max_requests_per_day": 5}}"#);
         assert_eq!(one.len(), 1);
         assert!(one[0].contains("limits.max_requests_per_day"));
+        // REQ-UPD-010 (removed): the updater's whole section, whatever it holds, is one line.
+        let updates = run(
+            r#"{"updates": {"check": false, "url": "https://example.com/releases", "public_key": "00", "more": 1}}"#,
+        );
+        assert_eq!(
+            updates,
+            ["warning: `updates` in the configuration file is retired and ignored; remove it"]
+        );
     }
 
     // REQ-CFG-083
@@ -515,8 +518,8 @@ mod tests {
     }
 
     /// Top-level keys of the file that are not settings: the program reads them straight from the parsed file.
-    /// (`speech` and `updates` have rows in `FILE_KEYS` for the few of their fields that are settings; the rest of
-    /// those two sections is read directly too.)
+    /// (`speech` has rows in `FILE_KEYS` for the few of its fields that are settings; the rest of the section is
+    /// read directly too.)
     const READ_DIRECTLY: &[&str] = &[
         "data_dir",
         "persona_file",
@@ -527,9 +530,11 @@ mod tests {
         "speech",
         "satellite",
         "device",
-        "updates",
         "esphome",
     ];
+
+    /// Top-level keys of the file that are retired: accepted so an older file loads, ignored with a warning.
+    const RETIRED_SECTIONS: &[&str] = &["updates"];
 
     /// Fields of the settings sections that are not settings and are not mapped: three were removed and are
     /// accepted but ignored (see `settings::RETIRED`), `summarize_over_chars` is read from the parsed file, and
@@ -601,7 +606,9 @@ mod tests {
                 .iter()
                 .any(|k| k.path.split('/').nth(1) == Some(t.as_str()));
             assert!(
-                mapped || READ_DIRECTLY.contains(&t.as_str()),
+                mapped
+                    || READ_DIRECTLY.contains(&t.as_str())
+                    || RETIRED_SECTIONS.contains(&t.as_str()),
                 "`{t}` is a key of the file with no row in FILE_KEYS; add one, or add it to READ_DIRECTLY"
             );
         }

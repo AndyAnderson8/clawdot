@@ -1,8 +1,10 @@
 # ADR-0019: Updates, and what a smart speaker should and should not share
 
-- **Status:** Proposed
+- **Status:** Withdrawn (2026-12-03)
 - **Date:** 2026-11-10
 - **Deciders:** Maintainer
+
+> **Withdrawn on 2026-12-03.** The in-portal updater described in section 1 was removed: no signed release was ever published, and the device build had no update key, so it could never install anything. A device is updated by copying a new build over SSH with `scripts/dev/dot-push.sh` ([guide](../guides/dot-ssh.md)), which keeps the old program as `clawdot.prev` for the supervisor script to put back if the new one keeps crashing. REQ-UPD-001 to REQ-UPD-011 are marked removed in [spec 0001](../specs/0001-product-requirements.md) (version 0.73). What is still true of sections 2 and 3 (SSH, USB storage, SMB) moved to [ADR-0022](0022-what-a-speaker-shares.md). The text below is kept as the record of what was proposed.
 
 ## Context
 
@@ -20,7 +22,7 @@ A speaker is a small, always-on computer that holds secrets: the name of the var
 - The old program is kept as `<name>.prev`. A new version that runs two minutes is considered proven. A supervisor can put the old one back if the new one dies at once.
 - Nothing is installed silently. Silent self-update was rejected: a compromised release channel would then reach every speaker without anyone looking.
 
-Details: [updates guide](../guides/updates.md), requirements REQ-UPD-001 to REQ-UPD-011.
+Details: requirements REQ-UPD-001 to REQ-UPD-011 (removed).
 
 ### 2. SSH: opt-in, key-only, off by default
 

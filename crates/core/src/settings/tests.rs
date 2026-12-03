@@ -74,7 +74,7 @@ fn every_row_has_a_unique_key_and_a_default_its_own_check_accepts() {
 fn the_table_keeps_the_old_live_restart_default_and_group_answers() {
     let restart: Vec<_> = FIELDS.iter().filter(|f| !f.live).map(|f| f.key).collect();
     assert_eq!(restart, ["speech_provider", "listen", "public_url"]);
-    assert_eq!(FIELDS.len(), 36);
+    assert_eq!(FIELDS.len(), 35);
     let mut defaults: Vec<_> = built_in_defaults().into_keys().collect();
     defaults.sort();
     let mut want = vec![
@@ -91,7 +91,6 @@ fn the_table_keeps_the_old_live_restart_default_and_group_answers() {
         "plan_speech",
         "progress_speech",
         "notes",
-        "update_check",
         "max_actions_per_day",
         "max_costly_per_day",
         "dry_run",
@@ -202,12 +201,14 @@ fn a_retired_setting_in_an_old_file_is_skipped() {
     let dir = TempDir::new("retired");
     std::fs::write(
         dir.0.join("settings.json"),
-        r#"{"schema":1,"data":{"max_requests_per_day":40,"board":"auto","zone":"Europe/Berlin"}}"#,
+        r#"{"schema":1,"data":{"max_requests_per_day":40,"board":"auto","update_check":false,"zone":"Europe/Berlin"}}"#,
     )
     .unwrap();
     let mut st = open_in(&dir.0, Layer::new(), Layer::new());
     assert_eq!(st.get("zone"), "Europe/Berlin");
     assert!(field("board").is_none(), "the board setting is gone");
+    // REQ-UPD-001 (removed): the updater's switch went with it.
+    assert!(field("update_check").is_none(), "the update switch is gone");
     // An export taken from an older version can still be sent back as it is.
     st.change(&json!({"board": "none", "device_name": "Den"}))
         .unwrap();

@@ -5,7 +5,7 @@ import { attention, requestDays, lastHeard, recentItems, speakerView, type Day }
 import { Dialog } from "../dialog.tsx";
 import { fail, say, sv, useApp, usePolled, zone } from "../store.ts";
 import { ago, whenText } from "../time.ts";
-import type { AuditPage, AuditRecord, UpdateStatus } from "../types.ts";
+import type { AuditPage, AuditRecord } from "../types.ts";
 import { Look, LOOKS, lookPref, photoPref, readPhoto, setLookPref, setPhoto, type LookId } from "./looks.tsx";
 
 /** One number with a plain label. */
@@ -195,17 +195,10 @@ export function Dashboard(): JSX.Element {
   const s = useApp();
   const st = s.status;
   const [records, setRecords] = useState<AuditRecord[] | null>(null);
-  const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [look, setLook] = useState<LookId>(lookPref());
   const [photo, setPhotoUrl] = useState(photoPref());
 
   usePolled(async () => {
-    try {
-      setUpdate(await api<UpdateStatus>("GET", "/api/update"));
-    } catch {
-      // No updater on this device is a normal state, not a failure.
-      setUpdate(null);
-    }
     try {
       setRecords((await api<AuditPage>("GET", "/api/audit?limit=30")).records);
     } catch (x) {
@@ -219,7 +212,7 @@ export function Dashboard(): JSX.Element {
   const view = speakerView(st);
   const heard = records ? lastHeard(records) : null;
   const detail = view.detail || (heard ? `Last heard ${ago(heard, now)}.` : records ? "Nothing heard yet." : "");
-  const todo = attention(st, s.mode, update);
+  const todo = attention(st, s.mode);
   const recent = recentItems(records ?? [], s.overview?.events ?? []);
   const u = st?.usage;
   const model = st?.llm?.model;

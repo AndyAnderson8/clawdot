@@ -882,7 +882,7 @@ async fn diagnostics_logs_export_and_build_info_need_a_sign_in_and_hold_no_secre
     let (_, a) = call(&p, "GET", "/api/about", &session, "").await;
     assert_eq!(a["build"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(a["build"]["features"].is_array());
-    // The release version is a separate field from the commit, so the updater's comparison is untouched.
+    // The release version is a separate field from the commit.
     assert_eq!(a["version"], env!("CARGO_PKG_VERSION"));
     assert!(a["build"]["commit"].as_str().is_some_and(|c| !c.is_empty()));
     assert!(a["build"]["dirty"].is_boolean());
@@ -1272,31 +1272,21 @@ async fn the_local_reset_window_sets_a_password_once() {
     assert!(p.core.admin_open_reset_window().is_err());
 }
 
-// REQ-UPD-005, REQ-UPD-006
+// REQ-UPD-005, REQ-UPD-006 (removed): the updater is gone, and so are its routes.
 #[tokio::test]
-async fn updates_need_the_administrator_and_say_so_when_they_are_not_running() {
+async fn the_removed_update_routes_are_not_served() {
     let p = start(true).await;
     let setup = r#"{"mode":"password","password":"correct horse"}"#;
     let (_, v) = call(&p, "POST", "/api/setup", "", setup).await;
     let session = format!("Bearer {}", v["token"].as_str().unwrap());
-    // No updater runs in this test, so each call says so plainly instead of failing oddly.
     for (m, path, body) in [
         ("GET", "/api/update", ""),
         ("POST", "/api/update/check", "{}"),
         ("POST", "/api/update/apply", r#"{"version":"9.9.9"}"#),
     ] {
         let (s, v) = call(&p, m, path, &session, body).await;
-        assert_eq!(s, 503, "{m} {path}: {v}");
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap()
-                .to_lowercase()
-                .contains("update"),
-            "{v}"
-        );
+        assert_eq!(s, 404, "{m} {path}: {v}");
     }
-    assert_eq!(call(&p, "GET", "/api/update", "", "").await.0, 401);
 }
 
 // REQ-CFG-081

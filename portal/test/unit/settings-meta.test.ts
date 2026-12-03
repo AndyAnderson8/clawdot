@@ -27,7 +27,6 @@ const PAGES = [
   "tabs/Dashboard.tsx",
   "tabs/Webhooks.tsx",
   "tabs/Voice.tsx",
-  "tabs/Lights.tsx",
   "tabs/Media.tsx",
 ];
 

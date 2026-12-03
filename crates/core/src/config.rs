@@ -63,19 +63,6 @@ pub struct AgentConfig {
     pub notes: Option<bool>,
 }
 
-/// Update checks (REQ-UPD-001 to REQ-UPD-010).
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct UpdatesConfig {
-    /// Look for a newer release about once a day (default true; the person can change it in the portal).
-    pub check: Option<bool>,
-    /// Where releases are listed (default: the project's releases on GitHub). `https://` only.
-    pub url: Option<String>,
-    /// The maintainer's Ed25519 public key as 64 hexadecimal digits. Without one a newer version is announced but
-    /// never installed by ClawDot itself.
-    pub public_key: Option<String>,
-}
-
 /// Speech-to-text and text-to-speech provider (OpenAI-compatible).
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -418,9 +405,10 @@ pub struct Config {
     /// What the device is called and which parts it has that cannot be seen.
     #[serde(default)]
     pub device: DeviceConfig,
-    /// Update checks.
-    #[serde(default)]
-    pub updates: UpdatesConfig,
+    /// Retired: the in-portal updater was removed (REQ-UPD-001 to REQ-UPD-011); the device is updated over SSH. Still
+    /// accepted, whatever it holds, so an older file loads, and ignored with a start-up warning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<serde_json::Value>,
     /// ESPHome voice satellites to dial (optional feature `esphome-satellite`; see spec 0004).
     #[cfg(feature = "esphome-satellite")]
     #[serde(default)]

@@ -1,4 +1,4 @@
-/* ---- Pages: a title, then cards. Settings, Clock, Bluetooth and Features share one column width ---- */
+/* ---- Pages: a title, then cards. Settings, Clock and Features share one column width ---- */
 .page {
   max-width: none;
 }

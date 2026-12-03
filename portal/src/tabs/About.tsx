@@ -3,7 +3,6 @@ import { useEffect, useState } from "preact/hooks";
 import { api, ApiError } from "../api.ts";
 import { parseSettingsFile, settingsChanges, type SettingChange } from "../forms.ts";
 import { saveFile } from "../parts.tsx";
-import { Updates } from "./Updates.tsx";
 import { attempt, adopt, fail, get, say, useApp } from "../store.ts";
 import type { About as AboutData, Settings } from "../types.ts";
 import { ask } from "../confirm.tsx";
@@ -121,8 +120,6 @@ export function About(): JSX.Element {
           {about ? <pre id="notes">{about.changelog}</pre> : null}
         </details>
       </section>
-
-      <Updates />
 
       <section class="card">
         <h3>Troubleshooting</h3>
