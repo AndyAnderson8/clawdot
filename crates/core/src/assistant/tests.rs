@@ -653,3 +653,14 @@ fn the_usage_day_is_unknown_until_the_clock_is_set() {
     clock.0.store(100, Ordering::Relaxed);
     assert_eq!(a.local_day(), 0);
 }
+
+// REQ-TMR-005, REQ-CFG-039: a repeating alarm set before the time zone was changed rings at its local time in the
+// new zone, not at the old zone's.
+#[test]
+fn a_repeating_alarm_follows_a_change_of_time_zone() {
+    let (mut a, clock, _) = setup(false);
+    say(&mut a, "set an alarm for 7 am every day");
+    // Saturday 14:42 UTC is 08:42 at UTC-6, so the next 07:00 there is Sunday 13:00 UTC.
+    a.set_zone(Box::new(FixedOffset(-6 * 3600)));
+    assert_eq!(a.sched.list(&*clock)[0].fire_at, utc(2026, 11, 8, 13, 0));
+}

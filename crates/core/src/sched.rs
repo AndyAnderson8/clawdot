@@ -647,6 +647,49 @@ impl Scheduler {
         }
     }
 
+    /// The time zone changed from `old` to `new` (REQ-TMR-005, REQ-CFG-039): put every point on the calendar that
+    /// was set as a local time back at that local time in the new zone. Returns how many items moved.
+    ///
+    /// * A repeating alarm rings next at its hour and minute in the new zone.
+    /// * A one-shot alarm ("wake me at 7") keeps its local date and time; if that has already passed in the new
+    ///   zone, it rings at the next occurrence of that time, as a new alarm would.
+    /// * A reminder at a date and time keeps its local date and time; if that has already passed in the new
+    ///   zone, it comes due at once.
+    /// * A countdown (a timer, a snooze, a reminder after a delay) is a duration and does not move.
+    ///
+    /// Items already due are left for [`Scheduler::take_due`]: their moment has come in whichever zone. Nothing
+    /// moves while the wall clock is not valid, since `now` then says nothing about the calendar.
+    pub fn rezone(&mut self, clock: &dyn Clock, old: &dyn Zone, new: &dyn Zone) -> usize {
+        if !clock.wall_clock_valid() {
+            return 0;
+        }
+        let now = clock.now();
+        let mut moved = 0;
+        for item in &mut self.state.items {
+            if item.is_countdown() || item.kind == Kind::Timer || item.fire_at <= now {
+                continue;
+            }
+            let day = old.local_day(item.fire_at);
+            let minute = old.local_minute_of_day(item.fire_at);
+            let (Ok(hour), Ok(min)) = (u8::try_from(minute / 60), u8::try_from(minute % 60)) else {
+                continue;
+            };
+            let next = match (item.kind, item.repeat) {
+                (_, Some(rule)) => next_occurrence(new, now, rule.days, rule.hour, rule.minute),
+                (Kind::Alarm, None) => new
+                    .local_to_utc(day, hour, min)
+                    .filter(|t| *t > now)
+                    .or_else(|| next_occurrence(new, now, days::ALL, hour, min)),
+                (_, None) => new.local_to_utc(day, hour, min).map(|t| t.max(now)),
+            };
+            if let Some(next) = next.filter(|n| *n != item.fire_at) {
+                item.fire_at = next;
+                moved += 1;
+            }
+        }
+        moved
+    }
+
     /// Remove every item of one kind; returns how many.
     pub fn cancel_kind(&mut self, kind: Kind) -> usize {
         let before = self.state.items.len();

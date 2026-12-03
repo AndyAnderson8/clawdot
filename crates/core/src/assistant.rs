@@ -281,10 +281,20 @@ impl Assistant {
         self.lang
     }
 
-    /// Switch the time zone used for alarms, reminders, and the time (REQ-CFG-039). Items already set keep
-    /// their absolute time; recurring alarms follow the new local clock.
+    /// Switch the time zone used for alarms, reminders, and the time (REQ-CFG-039). Alarms and reminders set for
+    /// a local time stay at that local time in the new zone; countdowns do not move (see [`Scheduler::rezone`]).
     pub fn set_zone(&mut self, zone: Box<dyn Zone + Send + Sync>) {
+        let moved = self.sched.rezone(&*self.clock, &*self.zone, &*zone);
         self.zone = zone;
+        if moved > 0 {
+            // Nobody asked for this change, so its outcome must not reach someone else's reply (as in `tick`).
+            let pending = self.take_save();
+            self.save();
+            *self
+                .unreported
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner) = pending;
+        }
     }
 
     /// Set up the radio stations the music commands use.
