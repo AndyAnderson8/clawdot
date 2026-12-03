@@ -539,3 +539,36 @@ async fn a_cut_off_answer_is_priced_but_a_refusal_is_free() {
         );
     }
 }
+
+// REQ-AST-007: turns that end at the daily limit or on a failed model request keep the history within its bound,
+// and each records the line it spoke as the reply, so no run of unanswered requests builds up.
+#[tokio::test(flavor = "current_thread")]
+async fn turns_ended_by_a_limit_or_a_failed_request_keep_the_history_bound() {
+    let b = Script::new(vec![]);
+    let (mut h, mut c, mut u) = (
+        Host::default(),
+        conv(),
+        UsageTracker::new(UsageLimits {
+            max_requests_per_day: 0,
+            ..UsageLimits::default()
+        }),
+    );
+    for i in 0..30 {
+        let r = turn(&b, &mut h, &mut c, &mut u, &format!("request {i}")).await;
+        assert_eq!(r.end, TurnEnd::Limit(LimitReached::Requests));
+        assert!(r.speech.contains("Timers, alarms"));
+    }
+    assert!(c.history().len() <= 20, "{}", c.history().len());
+    let last = c.history().last().unwrap();
+    assert_eq!(last.role, Role::Assistant);
+    assert!(last.content.contains("Timers, alarms"));
+
+    // The model cannot be reached: the apology is the reply.
+    let failing = Script::new(vec![Err(LlmError::Transport("down".into()))]);
+    let (mut h, mut c, mut u) = fresh();
+    let r = turn(&failing, &mut h, &mut c, &mut u, "hello").await;
+    assert!(matches!(r.end, TurnEnd::Failed(_)));
+    let roles: Vec<Role> = c.history().iter().map(|m| m.role).collect();
+    assert_eq!(roles, vec![Role::User, Role::Assistant]);
+    assert_eq!(c.history()[1].content, r.speech);
+}

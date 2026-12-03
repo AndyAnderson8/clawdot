@@ -1169,7 +1169,7 @@ impl Core {
 
     // ----- voice side -----
 
-    /// The next thing to announce, if the device is idle. Call [`Core::mark_announced`] after speaking.
+    /// The next thing to announce, if the device is idle. Call [`Core::mark_spoken`] with it after speaking.
     #[must_use]
     pub fn next_announcement(
         &self,
@@ -1205,6 +1205,15 @@ impl Core {
         let mut g = self.lock();
         g.inbox.mark_announced(ids);
         self.persist(&g, Dirty::INBOX);
+    }
+
+    /// Record that the copy `spoken` of an event was announced. Text merged into the event after that copy was
+    /// taken was not heard, so the event then stays waiting and is announced again (REQ-INB-014).
+    pub fn mark_spoken(&self, spoken: &Event) {
+        let mut g = self.lock();
+        if g.inbox.mark_announced_as(spoken.id, spoken.revision) {
+            self.persist(&g, Dirty::INBOX);
+        }
     }
 
     /// The event a spoken reply would go to.
