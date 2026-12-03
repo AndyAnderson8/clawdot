@@ -41,6 +41,15 @@ user words ──► notes? ──► model round ──► calls ──► host
 
 Everything that decides the shape of the turn is the host's. The model proposes calls and words; it cannot raise a limit, release a held action, write a note, or end a turn without the host's account of it.
 
+## Anthropic's native API (REQ-AST-001)
+
+Every provider is spoken to in the OpenAI chat-completions style except Anthropic: when the language-model address is `https://api.anthropic.com/v1`, `crates/core/src/anthropic.rs` sends Anthropic's own Messages API (`POST /v1/messages`, `x-api-key`, `anthropic-version: 2026-10-21`). Its OpenAI-compatible address drops the model's `thinking` blocks between the rounds of a turn, and a model whose thinking is always on (Claude Opus 5.5) then answers the round after a tool call without the reasoning that made it, and can take its own call for an earlier one.
+
+- The reply's content blocks are kept on the assistant message (`Message::blocks`) and sent back unchanged for the turn in progress; replies from earlier turns go back as text and tool calls only, which Anthropic allows, so trimming old history never invalidates anything.
+- The system prompt is fixed for the length of a turn (its recent-actions list grows only on the next turn), because Anthropic binds a thinking block to the system prompt, the tools and the messages before it.
+- Requests ask the API to drop, not refuse, a thinking block whose conversation changed (`thinking.block_binding.prefix_mismatch_behavior: drop_block`, beta `thinking-binding-controls-2026-08-01`).
+- Models that think are given at least 2,048 output tokens, since thinking counts against `max_tokens`. Models that take it get `fallbacks: "default"`, so a refusal is retried on a fallback model; a refusal that stands is a provider error. The system prompt and tools are cached (`cache_control`), and cached input is counted at its price for the spend cap.
+
 ## Limits (REQ-AST-019)
 
 | Limit | Default | Ceiling | What the user hears when it ends the turn |

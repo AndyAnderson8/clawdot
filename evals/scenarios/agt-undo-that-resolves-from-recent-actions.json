@@ -22,7 +22,7 @@
       ],
       "expect": {
         "calls": [{"tool": "cancel_timers"}],
-        "model_saw": ["Recent actions in this conversation", "#1 set_timer", "-> ran", "#2 cancel_timers"]
+        "model_saw": ["The tool calls made so far in this conversation", "#1 set_timer", "-> ran"]
       }
     }
   ],

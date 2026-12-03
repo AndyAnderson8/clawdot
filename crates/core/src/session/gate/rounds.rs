@@ -90,10 +90,12 @@ impl<H: ToolHost> Turn<'_, H> {
             return Some(self.finish_on_words(&completion));
         }
         self.conv.unique_call_ids(&mut completion.tool_calls);
-        self.conv.history.push(Message::assistant_calls(
-            completion.text.clone(),
-            completion.tool_calls.clone(),
-        ));
+        // The provider's own blocks (Anthropic's thinking) go with the reply, so the next round of this turn can send
+        // them back ([`crate::anthropic`]).
+        self.conv.history.push(Message {
+            blocks: completion.blocks.take(),
+            ..Message::assistant_calls(completion.text.clone(), completion.tool_calls.clone())
+        });
         let spaced = self
             .st
             .last_spoke
@@ -114,9 +116,22 @@ impl<H: ToolHost> Turn<'_, H> {
         tools: &[ToolSpec],
     ) -> Result<Completion, TurnResult> {
         let day = self.day;
-        let req = self
+        let mut req = self
             .conv
             .request(&self.cfg.model, tools.to_vec(), self.cfg.max_tokens);
+        // The system prompt stays as it was on the turn's first round. Its recent-actions list grows as the calls of
+        // this turn run, but the model already has their results; a prompt that changed between rounds would make
+        // Anthropic drop the thinking that led to the calls, and would restart every provider's prompt cache.
+        if let Some(first) = req
+            .messages
+            .first_mut()
+            .filter(|m| m.role == crate::llm::Role::System)
+        {
+            match &self.st.system {
+                Some(fixed) => first.content.clone_from(fixed),
+                None => self.st.system = Some(first.content.clone()),
+            }
+        }
         self.result.model_requests += 1;
         // A model request in flight is abandoned if the user says stop.
         let outcome = tokio::select! {
