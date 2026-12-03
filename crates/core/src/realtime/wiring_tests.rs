@@ -210,6 +210,8 @@ struct Opts {
     cap: Option<f64>,
     follow_up_secs: u64,
     rt_idle: Duration,
+    /// Where the session says whether listening goes on after a reply (a device that runs its own follow-up).
+    listen_after_reply: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Opts {
@@ -221,6 +223,7 @@ impl Opts {
             cap: None,
             follow_up_secs: 0,
             rt_idle: Duration::from_secs(30),
+            listen_after_reply: None,
         }
     }
 }
@@ -305,6 +308,7 @@ async fn rig(o: Opts, jobs: usize) -> Rig {
         ..Settings::default()
     };
     settings.dialog.follow_up_secs = o.follow_up_secs;
+    settings.listen_after_reply = o.listen_after_reply;
     let session = tokio::spawn(run_session(
         far,
         Arc::new(Ears),
@@ -405,6 +409,42 @@ async fn a_whole_turn_runs_through_the_speaker_connection_and_the_host() {
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
     assert_eq!(st["last_error"], json!(null));
     assert!(spoken.is_empty(), "the normal voice said nothing: {spoken}");
+}
+
+// REQ-RTV-009, REQ-ESP-007: a realtime session goes on listening after its reply, so a device that runs its own
+// follow-up (an ESPHome device) is told the conversation continues, whatever the last normal reply said; once
+// the session has ended it is told the conversation is over.
+#[tokio::test(flavor = "current_thread")]
+async fn a_realtime_reply_tells_the_device_the_conversation_goes_on() {
+    let (url, _accepted, _srv) = provider(|mut ws| async move {
+        next(&mut ws).await;
+        first_audio(&mut ws).await;
+        put(&mut ws, json!({"type": "response.created"})).await;
+        put(&mut ws, delta(2400)).await;
+        until_closed(&mut ws).await;
+    })
+    .await;
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut r = rig(
+        Opts {
+            rt_idle: Duration::from_millis(600),
+            listen_after_reply: Some(Arc::clone(&flag)),
+            ..Opts::new(&url)
+        },
+        1,
+    )
+    .await;
+    r.peer.wake().await;
+    r.peer.until("the stream", is_stream_start).await;
+    r.peer.talk(300).await;
+    assert_eq!(r.peer.reply().await, 1600);
+    assert!(
+        flag.load(Ordering::Acquire),
+        "the device would stop listening after the realtime reply"
+    );
+    r.peer.send(&Message::PlaybackDone { id: None }).await;
+    r.peer.until("the end", is_stream_stop).await;
+    assert!(!flag.load(Ordering::Acquire), "the session is over");
 }
 
 // REQ-RTV-009

@@ -193,6 +193,11 @@ where
         match ev {
             RtEv::Out(Speaker::Audio(bytes)) => {
                 if let Some(r) = st.rt.as_mut() {
+                    if !r.streaming {
+                        // A realtime session goes on listening after each of its replies, so a device that runs
+                        // its own follow-up is told the conversation continues (REQ-ESP-007, REQ-RTV-009).
+                        self.note_listening(true);
+                    }
                     rt_play(wr, r, &bytes, &mut st.out).await?;
                 }
             }
@@ -218,6 +223,8 @@ where
         done: Option<Done>,
     ) -> Result<(), String> {
         if let Some(mut r) = st.rt.take() {
+            // The session is over, so nothing listens after what it still says.
+            self.note_listening(false);
             // Whatever the model said before it ended still gets played.
             while let Ok(Speaker::Audio(bytes)) = r.speaker.try_recv() {
                 rt_play(wr, &mut r, &bytes, &mut st.out).await?;

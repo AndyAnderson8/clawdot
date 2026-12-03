@@ -72,11 +72,13 @@ impl<S, T> Env<S, T> {
     /// (`Settings::listen_after_reply`). Called before the reply's first audio is sent, so the device reads it
     /// in time.
     pub(super) fn note_follow_up(&self, dialog: &crate::voice::Dialog) {
+        self.note_listening(dialog.listens_after_reply());
+    }
+
+    /// Tell a device that runs its own follow-up whether listening goes on after the audio now starting.
+    pub(super) fn note_listening(&self, listens: bool) {
         if let Some(flag) = &self.settings.listen_after_reply {
-            flag.store(
-                dialog.listens_after_reply(),
-                std::sync::atomic::Ordering::Release,
-            );
+            flag.store(listens, std::sync::atomic::Ordering::Release);
         }
     }
 }
