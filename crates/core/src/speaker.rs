@@ -314,7 +314,7 @@ async fn announce_next(v: &Voice, minute: u16, day: i64, llm: Option<&Llm>) {
                 v.announcer.announce(&line).await
             };
         if delivered {
-            v.core.mark_announced(&[next.event.id]);
+            v.core.mark_spoken(&next.event);
         }
     }
 }
