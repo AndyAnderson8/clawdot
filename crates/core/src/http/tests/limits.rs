@@ -133,9 +133,16 @@ async fn a_stalled_request_body_is_cut_off() {
     );
 }
 
-// REQ-SEC-031: with every slot taken by sockets that say nothing, a newcomer still gets in: the connection idle
-// longest is closed to make room. Connections in the middle of a request are never closed for this, so when all of
-// them are busy the newcomer is the one turned away.
+/// A connection from `source` (an address of the loopback network).
+async fn connect_from(source: &str, to: SocketAddr) -> TcpStream {
+    let s = tokio::net::TcpSocket::new_v4().unwrap();
+    s.bind(format!("{source}:0").parse().unwrap()).unwrap();
+    s.connect(to).await.unwrap()
+}
+
+// REQ-SEC-031: with every slot taken by sockets that say nothing, a newcomer still gets in: an idle connection is
+// closed to make room. Connections in the middle of a request are never closed for this, so when all of them are
+// busy the newcomer is the one turned away.
 #[tokio::test(flavor = "current_thread")]
 async fn a_full_server_closes_its_idlest_connection_for_a_newcomer_but_never_a_busy_one() {
     let h = start(
@@ -204,4 +211,52 @@ async fn a_body_larger_than_the_read_buffer_is_still_read_whole() {
     )
     .await;
     assert_eq!(status, 202);
+}
+
+// REQ-SEC-031: the connection closed for a newcomer is one of the source holding the most, so the many sockets of one
+// flooding host push out each other and not the one connection of another person, even when that one is the oldest.
+#[tokio::test(flavor = "current_thread")]
+async fn the_connection_closed_for_a_newcomer_is_from_the_source_holding_the_most() {
+    let h = start(
+        Limits::default(),
+        ServeOptions {
+            max_connections: 4,
+            max_per_ip: 100,
+            header_timeout: Duration::from_secs(30),
+            ..ServeOptions::default()
+        },
+    )
+    .await;
+    let mut person = connect_from("127.0.0.2", h.addr).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut flood = Vec::new();
+    for _ in 0..3 {
+        flood.push(connect_from("127.0.0.3", h.addr).await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for _ in 0..3 {
+        let mut newcomer = connect_from("127.0.0.4", h.addr).await;
+        newcomer
+            .write_all(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut got = Vec::new();
+        timeout(Duration::from_secs(3), newcomer.read_to_end(&mut got))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&got).starts_with("HTTP/1.1 200"));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !closed_within(&mut person, 100).await,
+        "the person's connection was closed"
+    );
+    let mut closed = 0;
+    for s in &mut flood {
+        if closed_within(s, 100).await {
+            closed += 1;
+        }
+    }
+    assert!(closed >= 1, "the flood's connections make the room");
 }

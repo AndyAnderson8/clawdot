@@ -119,12 +119,12 @@ pub async fn serve(
             drop(stream);
             continue;
         };
-        // Every slot taken: close the connection that has been idle longest, if one is idle, and give its slot to
-        // this one (REQ-SEC-031). Sockets that say nothing then cannot keep a newcomer out, however many sources
-        // open them.
+        // Every slot taken: close an idle connection of the source that holds the most, and give its slot to this
+        // one (REQ-SEC-031). Sockets that say nothing then cannot keep a newcomer out, however many sources open
+        // them, and the many sockets of a flood cannot push out the one of a person.
         let permit = match Arc::clone(&slots).try_acquire_owned() {
             Ok(p) => p,
-            Err(_) if held.evict_idlest() => {
+            Err(_) if held.evict_idle() => {
                 match tokio::time::timeout(EVICT_WAIT, Arc::clone(&slots).acquire_owned()).await {
                     Ok(Ok(p)) => p,
                     _ => {
@@ -138,7 +138,7 @@ pub async fn serve(
                 continue;
             }
         };
-        let slot = held.add();
+        let slot = held.add(peer.ip());
         let core = Arc::clone(&core);
         let streams = Arc::clone(&streams);
         let held = Arc::clone(&held);
@@ -180,6 +180,8 @@ const EVICT_WAIT: Duration = Duration::from_millis(250);
 /// One open connection, as the accept loop sees it.
 #[derive(Debug)]
 struct Slot {
+    /// Its source: an IPv4 address or an IPv6 /64 ([`crate::limit::source_key`]).
+    source: IpAddr,
     /// Requests being answered on it; a response whose body is still being sent counts (a reply stream does for
     /// as long as it runs).
     busy: AtomicUsize,
@@ -217,8 +219,9 @@ impl Held {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn add(&self) -> Arc<Slot> {
+    fn add(&self, peer: IpAddr) -> Arc<Slot> {
         let slot = Arc::new(Slot {
+            source: crate::limit::source_key(peer),
             busy: AtomicUsize::new(0),
             idle_since: std::sync::atomic::AtomicU64::new(self.now_ms()),
             evicted: tokio::sync::Notify::new(),
@@ -231,15 +234,21 @@ impl Held {
         self.list().retain(|s| !Arc::ptr_eq(s, slot));
     }
 
-    /// Tell the connection that has been idle longest (no request, or none since its last response) to close.
-    /// False when every connection is busy answering.
-    fn evict_idlest(&self) -> bool {
+    /// Tell an idle connection (no request yet, or none since its last response) to close: one of the source that
+    /// holds the most connections, and of those the one idle longest. False when every connection is busy answering.
+    fn evict_idle(&self) -> bool {
         let mut open = self.list();
+        let held_by = |source: IpAddr| open.iter().filter(|s| s.source == source).count();
         let victim = open
             .iter()
             .enumerate()
             .filter(|(_, s)| s.busy.load(Ordering::SeqCst) == 0)
-            .min_by_key(|(_, s)| s.idle_since.load(Ordering::SeqCst))
+            .max_by_key(|(_, s)| {
+                (
+                    held_by(s.source),
+                    std::cmp::Reverse(s.idle_since.load(Ordering::SeqCst)),
+                )
+            })
             .map(|(i, _)| i);
         let Some(i) = victim else {
             return false;
