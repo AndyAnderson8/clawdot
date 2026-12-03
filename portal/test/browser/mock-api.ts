@@ -742,6 +742,21 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
           st["schedule"] = list.filter((i) => i["id"] !== id);
           return send(200, sched());
         }
+        // Like the device: an edit of a countdown that leaves out the length keeps the exact time it has left.
+        const was = id ? list.find((i) => i["id"] === id) : undefined;
+        if (
+          (was?.["countdown"] || was?.["kind"] === "timer") &&
+          was["kind"] === body.kind &&
+          body.seconds === undefined &&
+          !body.date &&
+          !body.time
+        ) {
+          const left = Math.max(1, Number(was["fire_at"]) - now());
+          st["schedule"] = list.map((i) =>
+            i["id"] === id ? { ...was, label: body.label, fire_at: now() + left, seconds_left: left } : i,
+          );
+          return send(200, sched());
+        }
         if (body.kind === "timer" && !(body.seconds >= 1)) return err(400, "Timers run from 1 second to 24 hours.");
         if (body.kind === "reminder" && body.seconds !== undefined) {
           if (!body.label) return err(400, "A reminder needs some text to say.");

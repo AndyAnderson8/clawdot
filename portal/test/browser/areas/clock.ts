@@ -101,4 +101,32 @@ export async function clock(c: Ctx): Promise<void> {
     await eq(`T.text('#stopwatchcard').includes('Start the stopwatch')`, true, "says how to use it");
     await eq(`T.q('#panel form') === null && T.q('#panel button') === null`, true, "no controls that do nothing");
   });
+
+  await step("Clock: changing only a timer's name keeps the exact time it has left (REQ-CFG-027)", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    await open("open", "#/clock/timers", {
+      schedule: [{ id: 1, kind: "timer", label: "pasta", fire_at: t + 537, seconds_left: 537, countdown: true }],
+    });
+    await b.until(`T.rows().length === 1`, "the timer");
+    await T(`clickText('#panel ul.rows > li:nth-child(1)', 'Edit')`);
+    await eq(`T.q('#ramount').value`, "9", "shown in whole minutes");
+    await T(`set('#rlabel', 'spaghetti')`);
+    await T(`submit('#clockdialog form')`);
+    await b.until(`T.rows()[0]?.startsWith('spaghetti')`, "saved");
+    const put = mock.log.filter((l) => l.method === "PUT").pop()!;
+    assert.deepEqual(put.body, { kind: "timer", label: "spaghetti" }, "no length sent, so the device keeps it");
+    const item = (mock.state["schedule"] as { fire_at: number }[])[0]!;
+    assert.equal(item.fire_at, t + 537, "the same moment, not rounded to 9 minutes");
+    // Changing the length does send it.
+    await T(`clickText('#panel ul.rows > li:nth-child(1)', 'Edit')`);
+    await T(`set('#ramount', '9')`);
+    await T(`set('#ramount', '4')`);
+    await T(`submit('#clockdialog form')`);
+    await b.until(`T.q('#clockdialog').open === false`, "saved again");
+    assert.deepEqual(mock.log.filter((l) => l.method === "PUT").pop()!.body, {
+      kind: "timer",
+      label: "spaghetti",
+      seconds: 240,
+    });
+  });
 }
