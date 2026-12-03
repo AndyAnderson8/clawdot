@@ -849,7 +849,9 @@ fn a_forward_step_of_the_wall_clock_does_not_refill_the_failed_attempt_budget() 
         Err(HookError::RateLimited),
         "no real time has passed"
     );
-    clock.advance(2);
+    // One attempt comes back after 1 / per_sec seconds of real time.
+    let refill = (1.0 / crate::app::Limits::default().auth_fail_per_sec).ceil() as i64 + 1;
+    clock.advance(refill);
     assert_eq!(
         c.ingest_hook("x", "cdt_guess", a, b"{}"),
         Err(HookError::Unauthorized),
