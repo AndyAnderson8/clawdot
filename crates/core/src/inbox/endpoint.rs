@@ -13,6 +13,10 @@ use std::fmt;
 pub const MAX_NAME: usize = 32;
 /// Longest spoken name, in characters.
 pub const MAX_SPOKEN_NAME: usize = 40;
+/// Most endpoints one device keeps (REQ-INB-042). Every endpoint is listed in the overview the portal reads every
+/// few seconds and rewritten with every change, so the list must stay small; one per agent, script or service is
+/// far below this.
+pub const MAX_ENDPOINTS: usize = 64;
 const TOKEN_PREFIX: &str = "cdt_";
 
 /// Why an endpoint operation failed.
@@ -28,6 +32,8 @@ pub enum EndpointError {
     NoRandomness,
     /// The spoken name is too long or has characters that are not plain words.
     InvalidSpokenName,
+    /// [`MAX_ENDPOINTS`] endpoints exist already.
+    Full,
 }
 
 impl fmt::Display for EndpointError {
@@ -43,6 +49,10 @@ impl fmt::Display for EndpointError {
             Self::InvalidSpokenName => write!(
                 f,
                 "the spoken name is plain words of up to {MAX_SPOKEN_NAME} characters: letters, digits, spaces, - _ ' and ."
+            ),
+            Self::Full => write!(
+                f,
+                "a device keeps at most {MAX_ENDPOINTS} webhooks; remove one you no longer use first"
             ),
         }
     }
@@ -280,6 +290,9 @@ impl Endpoints {
         if self.get(name).is_some() {
             return Err(EndpointError::Exists);
         }
+        if self.list.len() >= MAX_ENDPOINTS {
+            return Err(EndpointError::Full);
+        }
         let token = generate_token()?;
         let ep = Endpoint {
             id: generate_id()?,
@@ -417,6 +430,22 @@ impl Endpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // REQ-INB-042
+    #[test]
+    fn no_more_than_max_endpoints_are_kept() {
+        let mut r = Endpoints::default();
+        for i in 0..MAX_ENDPOINTS {
+            r.create(&format!("e{i}"), "generic", 0).unwrap();
+        }
+        assert_eq!(
+            r.create("one-more", "generic", 0).unwrap_err(),
+            EndpointError::Full
+        );
+        assert!(EndpointError::Full.to_string().contains("remove one"));
+        r.revoke("e0").unwrap();
+        assert!(r.create("one-more", "generic", 0).is_ok());
+    }
 
     #[test]
     fn tokens_are_long_prefixed_and_unique() {

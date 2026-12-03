@@ -543,7 +543,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: An endpoint with that name exists.
+          description: >-
+            An endpoint with that name exists, or the device already keeps the most endpoints it allows (64,
+            REQ-INB-042); the message says which.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1464,6 +1466,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -1502,6 +1509,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: Memory is off, a duplicate, or full.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1709,7 +1721,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unavailable:
-      description: Not available now (the assistant is busy or not running, or the feature is off); the message says why.
+      description: >-
+        Not available now (the assistant is busy or not running, or the feature is off); the message says why. On the
+        routes that take bodies of 16 KiB or more (settings, tools, skills), also when two such bodies are already
+        being read and no turn came within 10 s (REQ-NFR-117); that answer carries `Retry-After`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

@@ -56,6 +56,16 @@ pub(super) fn notes_search(core: &Core, q: &str) -> Resp {
     )
 }
 
+/// The reply for a note body that could not be read: one over the size limit is a note that is too long, and says
+/// so in the words the store uses (REQ-CFG-061); anything else is the wrong shape, `shape` says what is expected.
+fn body_error(status: StatusCode, shape: &str) -> Resp {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        error(status, &crate::notes::NoteError::TooLong.plain())
+    } else {
+        error(status, shape)
+    }
+}
+
 /// `POST /api/notes` with `{"text":..}`: the administrator writes a note. It goes through the same store checks
 /// as a spoken "remember that" (REQ-CFG-061), and the answer is the new list.
 pub(super) async fn notes_add(core: &Core, body: Incoming) -> Resp {
@@ -69,7 +79,7 @@ pub(super) async fn notes_add(core: &Core, body: Incoming) -> Resp {
     };
     let req = match read_json::<NewNote>(body).await {
         Ok(r) => r,
-        Err((s, _)) => return error(s, "expected {\"text\":..} with the note to keep"),
+        Err((s, _)) => return body_error(s, "expected {\"text\":..} with the note to keep"),
     };
     match store.add(&req.text, core.now()) {
         Ok(_) => notes_list(core),
@@ -100,7 +110,7 @@ pub(super) async fn notes_edit(core: &Core, id: &str, body: Incoming) -> Resp {
     };
     let req = match read_json::<Change>(body).await {
         Ok(r) => r,
-        Err((s, _)) => return error(s, "expected {\"text\":..} with what to remember"),
+        Err((s, _)) => return body_error(s, "expected {\"text\":..} with what to remember"),
     };
     match store.edit(id, &req.text) {
         Ok(_) => notes_list(core),

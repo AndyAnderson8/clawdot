@@ -23,6 +23,11 @@ use tokio::time::timeout;
 /// is 67 to 83 seconds; as 24 kHz 16-bit mono PCM (48,000 bytes a second) that is 3.2 to 4.0 million bytes. 4 MiB
 /// (4,194,304 bytes, 87 seconds) holds it with a little to spare. Lists and transcripts are a few kilobytes.
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+/// Largest list of models or voices accepted. Real lists are tens of kilobytes (a provider with several hundred
+/// models and their descriptions stays well under this); the names are read without a `Value` tree (REQ-NFR-116).
+pub const MAX_LIST: usize = 512 * 1024;
+/// Largest error body that is read for its message.
+const MAX_ERROR_PARSE: usize = 16 * 1024;
 
 /// Why a call to a speech or model service failed, by the kinds a caller acts on. `Display` is the text a person reads;
 /// it never holds a key (the service's own message is cut to 200 characters and the key is only ever sent, not kept).
@@ -194,6 +199,8 @@ pub struct Call {
     path: String,
     content_type: String,
     body: Vec<u8>,
+    /// The largest answer accepted for this call.
+    max: usize,
 }
 
 impl Call {
@@ -205,6 +212,7 @@ impl Call {
             path: path.into(),
             content_type: content_type.to_owned(),
             body,
+            max: MAX_RESPONSE,
         }
     }
 
@@ -216,7 +224,16 @@ impl Call {
             path: path.into(),
             content_type: "application/json".to_owned(),
             body: Vec::new(),
+            max: MAX_RESPONSE,
         }
+    }
+
+    /// The same call, accepting an answer of at most `max` bytes (less than the default, for answers that are only
+    /// ever small).
+    #[must_use]
+    pub fn at_most(mut self, max: usize) -> Self {
+        self.max = max.min(MAX_RESPONSE);
+        self
     }
 
     /// A `POST` of a multipart form: the text `fields`, then the audio as a WAV file named `file`.
@@ -337,8 +354,11 @@ impl Client {
 
     /// The error for a non-success status. The body is JSON with a message; that is shown, never anything else.
     fn failure(&self, status: u16, body: &[u8], key: &str) -> ProviderError {
-        let msg = serde_json::from_slice::<Value>(body)
-            .ok()
+        // Error bodies are a line or two; a longer one is not parsed at all, so it cannot build a large `Value`
+        // tree (REQ-NFR-116).
+        let msg = (body.len() <= MAX_ERROR_PARSE)
+            .then(|| serde_json::from_slice::<Value>(body).ok())
+            .flatten()
             .map(|v| self.wire.error_message(&v))
             .unwrap_or_default();
         // A server that echoes the Authorization header must not put the key on the status page.
@@ -361,6 +381,7 @@ impl Client {
             path,
             content_type,
             body,
+            max,
         } = call;
         let base = self.wire.trim_base(self.endpoint.base.as_str());
         let mut req = self
@@ -394,7 +415,7 @@ impl Client {
                 let frame = frame.map_err(|e| format!("read: {e}"))?;
                 if let Some(d) = frame.data_ref() {
                     all.extend_from_slice(d);
-                    if all.len() > MAX_RESPONSE {
+                    if all.len() > max {
                         return Err(ProviderError::Other("response too large".to_owned()));
                     }
                 }
@@ -413,32 +434,10 @@ impl Client {
 
 /// The names in a list a server returns: a plain array, or an object holding one under `voices`, `data` or `models`,
 /// whose entries are strings or objects with an `id`, `name`, `voice_id` or `voice`. Sorted, without repeats, at most
-/// 1000, each at most 128 characters.
+/// 1,000. `None` when the text is not such a list. Read without a `Value` tree (REQ-NFR-116).
 #[must_use]
-pub fn names_in(v: &Value) -> Vec<String> {
-    let items = v
-        .as_array()
-        .or_else(|| v["voices"].as_array())
-        .or_else(|| v["data"].as_array())
-        .or_else(|| v["models"].as_array());
-    let mut names: Vec<String> = items
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| {
-                    x.as_str().map(str::to_owned).or_else(|| {
-                        ["id", "name", "voice_id", "voice"]
-                            .iter()
-                            .find_map(|k| x[*k].as_str().map(str::to_owned))
-                    })
-                })
-                .filter(|n| !n.is_empty() && n.len() <= 128)
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    names.dedup();
-    names.truncate(1000);
-    names
+pub fn names_in(raw: &[u8]) -> Option<Vec<String>> {
+    crate::leanjson::names(raw).ok()
 }
 
 /// Headers a provider insists on beyond the key. Anthropic's OpenAI-compatible address takes chat requests without
@@ -466,11 +465,10 @@ pub async fn list_names(
     wire: &'static dyn Wire,
 ) -> Result<Vec<String>, ProviderError> {
     let c = Client::new(base_url, key, Duration::from_secs(10), wire)?;
-    let raw = c.send(Call::get(path)).await?;
-    let v: Value = serde_json::from_slice(&raw).map_err(|_| {
+    let raw = c.send(Call::get(path).at_most(MAX_LIST)).await?;
+    let names = names_in(&raw).ok_or_else(|| {
         ProviderError::Other(format!("the server's list of {what} is not readable"))
     })?;
-    let names = names_in(&v);
     if names.is_empty() {
         return Err(ProviderError::Other(format!(
             "the server did not list any {what}"
