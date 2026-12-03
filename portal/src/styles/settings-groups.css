@@ -1,0 +1,30 @@
+/* ---- Groups in the section list ---- */
+.tabs .navhead {
+  display: none;
+}
+@media (min-width: 56rem) {
+  .settings .tabs .navhead {
+    display: block;
+    margin: var(--spacing-4) 0 var(--spacing-1);
+    padding: 0 var(--spacing-4);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-sm);
+    font-weight: 700;
+  }
+  .settings .tabs .navhead:first-child {
+    margin-top: 0;
+  }
+}
+.hwparts {
+  margin-top: var(--spacing-3);
+}
+.hwpart {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+}
+.hwpart .badge {
+  flex: none;
+  min-width: 5.5rem;
+  text-align: center;
+}

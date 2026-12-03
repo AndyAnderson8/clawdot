@@ -1,0 +1,85 @@
+name: release
+
+# Runs when scripts/release.sh pushes a version tag from main.
+# Two jobs: `verify` runs every gate (which builds and runs dependency code) and packages the release with a
+# read-only token; only `publish`, which runs no repository code, may write, and only after `verify` passed.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify, gate and package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the tag is on main and the changelog has its entry
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag must point into main"; exit 1; }
+          grep -q "^## \[$ver\]" CHANGELOG.md || { echo "CHANGELOG.md has no entry for $ver"; exit 1; }
+
+      # The portal steps of scripts/check.sh need the Node version the portal declares (engines, node --test).
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: portal/.nvmrc
+
+      - name: Run all gates for the release
+        run: scripts/check.sh --release "${GITHUB_REF_NAME#v}"
+
+      - name: Generate release notes from Conventional Commits
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+        env:
+          OUTPUT: RELEASE_NOTES.md
+
+      # TODO(TASK-003): build armv7/x86_64 binaries, embed CHANGELOG.md for the UI "About" page
+      # (REQ-CFG-013), generate an SBOM (REQ-SEC-005), and attach them. Until the workspace exists
+      # the release contains the source archive and the changelog.
+      - name: Package
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="clawdot-${GITHUB_REF_NAME}/" -o "dist/clawdot-${GITHUB_REF_NAME}-source.tar.gz" "$GITHUB_SHA"
+          cp CHANGELOG.md LICENSE NOTICE dist/
+          (cd dist && sha256sum -- * > SHA256SUMS)
+
+      - name: Keep the release files for the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: |
+            dist/
+            RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: publish the GitHub release
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          body_path: RELEASE_NOTES.md
+          files: dist/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
