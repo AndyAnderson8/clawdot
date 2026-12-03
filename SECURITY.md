@@ -23,7 +23,7 @@ There is no tagged release yet (the version is 0.0.0). Until there is one, only 
 
 ## Scope
 
-In scope: the core (including its web portal, HTTP API, MCP server and updater), the satellite protocol, the reference satellite and device daemon, the agent bridge, and build and release tooling. See the [threat model](docs/security/threat-model.md).
+In scope: the core (including its web portal, HTTP API and MCP server), the satellite protocol, the reference satellite and device daemon, the agent bridge, and build and release tooling. See the [threat model](docs/security/threat-model.md).
 
 Out of scope: third-party provider services, physical attacks, and deployments exposed directly to the public internet (unsupported).
 
@@ -33,5 +33,5 @@ Out of scope: third-party provider services, physical attacks, and deployments e
 - Choose the admin password at first run (or deliberately leave the page open on a private network; it shows a banner). Finish setup right after the first start, before others on the network can reach it.
 - Use a unique token per inbox endpoint and revoke unused ones. Endpoint tokens are required even when the page is open.
 - Remember the admin password; there is no recovery code. Locked out? Hold the speaker's action button for 10 seconds, or run `clawdot --reset-admin` with the server stopped. See [the guide](docs/guides/forgot-password.md).
-- Updates are installed only from releases signed with the project key, and only when you confirm.
+- ClawDot does not update itself. A new build is copied to the device over its key-only SSH ([guide](docs/guides/dot-ssh.md)); keep that key private.
 - Run agents under their own permission policies. Replies spoken to the speaker may influence them.

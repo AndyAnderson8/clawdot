@@ -882,7 +882,7 @@ async fn diagnostics_logs_export_and_build_info_need_a_sign_in_and_hold_no_secre
     let (_, a) = call(&p, "GET", "/api/about", &session, "").await;
     assert_eq!(a["build"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(a["build"]["features"].is_array());
-    // The release version is a separate field from the commit, so the updater's comparison is untouched.
+    // The release version is a separate field from the commit.
     assert_eq!(a["version"], env!("CARGO_PKG_VERSION"));
     assert!(a["build"]["commit"].as_str().is_some_and(|c| !c.is_empty()));
     assert!(a["build"]["dirty"].is_boolean());
@@ -1272,31 +1272,21 @@ async fn the_local_reset_window_sets_a_password_once() {
     assert!(p.core.admin_open_reset_window().is_err());
 }
 
-// REQ-UPD-005, REQ-UPD-006
+// REQ-UPD-005, REQ-UPD-006 (removed): the updater is gone, and so are its routes.
 #[tokio::test]
-async fn updates_need_the_administrator_and_say_so_when_they_are_not_running() {
+async fn the_removed_update_routes_are_not_served() {
     let p = start(true).await;
     let setup = r#"{"mode":"password","password":"correct horse"}"#;
     let (_, v) = call(&p, "POST", "/api/setup", "", setup).await;
     let session = format!("Bearer {}", v["token"].as_str().unwrap());
-    // No updater runs in this test, so each call says so plainly instead of failing oddly.
     for (m, path, body) in [
         ("GET", "/api/update", ""),
         ("POST", "/api/update/check", "{}"),
         ("POST", "/api/update/apply", r#"{"version":"9.9.9"}"#),
     ] {
         let (s, v) = call(&p, m, path, &session, body).await;
-        assert_eq!(s, 503, "{m} {path}: {v}");
-        assert!(
-            v["error"]
-                .as_str()
-                .unwrap()
-                .to_lowercase()
-                .contains("update"),
-            "{v}"
-        );
+        assert_eq!(s, 404, "{m} {path}: {v}");
     }
-    assert_eq!(call(&p, "GET", "/api/update", "", "").await.0, 401);
 }
 
 // REQ-CFG-081
@@ -1322,57 +1312,6 @@ async fn model_and_voice_lists_need_the_administrator_and_explain_what_is_missin
         v["error"].as_str().unwrap().contains("speech provider"),
         "{v}"
     );
-}
-
-// REQ-HIV-002, REQ-CFG-088. The hive state is process-wide, so this is the only test that starts it.
-#[tokio::test]
-async fn hive_peers_is_administrator_only_and_holds_no_secret() {
-    let p = start(true).await;
-    let setup = r#"{"mode":"password","password":"correct horse"}"#;
-    let (_, v) = call(&p, "POST", "/api/setup", "", setup).await;
-    let session = format!("Bearer {}", v["token"].as_str().unwrap());
-    assert_eq!(call(&p, "GET", "/api/hive/peers", "", "").await.0, 401);
-    // Not started (or not built): a plain 404, not a crash.
-    assert_eq!(
-        call(&p, "GET", "/api/hive/peers", &session, "").await.0,
-        404
-    );
-    // REQ-CFG-088: the status says so, so the page need not ask.
-    assert_eq!(
-        call(&p, "GET", "/api/status", &session, "").await.1["hive"],
-        false
-    );
-    #[cfg(feature = "hive")]
-    {
-        let dir = crate::store::testutil::TempDir::new("hive-api");
-        let opts = crate::hive::Options {
-            mode: crate::hive::Mode::Off,
-            port: 3335,
-            addr: None,
-            publish_name: false,
-            name: String::new(),
-        };
-        let started = crate::hive::start(&dir.0, &opts);
-        assert_eq!(started.problem, None);
-        p.core.set_hive(started.hive.unwrap());
-        let (s, v) = call(&p, "GET", "/api/hive/peers", &session, "").await;
-        assert_eq!(s, 200, "{v}");
-        assert_eq!(v["self"]["name"], "Test Dot");
-        assert_eq!(
-            call(&p, "GET", "/api/status", &session, "").await.1["hive"],
-            true
-        );
-        assert_eq!(v["self"]["id"].as_str().unwrap().len(), 64);
-        assert_eq!(v["self"]["port"], 3335);
-        assert_eq!(v["discovery"], "off");
-        assert_eq!(v["peers"], json!([]));
-        let text = v.to_string();
-        assert!(
-            !text.contains("pkcs8") && !text.contains("private"),
-            "{text}"
-        );
-        assert_ne!(v["self"]["id"], v["self"]["public_key"]);
-    }
 }
 
 // REQ-CFG-081

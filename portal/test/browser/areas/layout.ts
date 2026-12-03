@@ -6,7 +6,7 @@ export async function layout(c: Ctx): Promise<void> {
   const { b, open, T, eq, viewport, step } = c;
   await step("Settings: sections in a tab strip, native dropdowns, no horizontal scroll at 360 px", async () => {
     await open("open", "#/settings");
-    await b.until(`T.all('.tabs a').length === 14`, "the section tabs");
+    await b.until(`T.all('.tabs a').length === 12`, "the section tabs");
     await eq(
       `T.all('.tabs a').map((a) => a.textContent)`,
       [
@@ -19,9 +19,7 @@ export async function layout(c: Ctx): Promise<void> {
         "Skills",
         "Memory",
         "Media",
-        "Lights",
         "Webhooks",
-        "Speakers",
         "Security",
         "About",
       ],
@@ -50,7 +48,6 @@ export async function layout(c: Ctx): Promise<void> {
       "#/media",
       "#/logs/activity",
       "#/logs/problems",
-      "#/logs/conversations",
     ];
     for (const id of [
       "general",
@@ -61,10 +58,8 @@ export async function layout(c: Ctx): Promise<void> {
       "tools",
       "skills",
       "media",
-      "lights",
       "memory",
       "webhooks",
-      "speakers",
       "security",
       "about",
     ])
@@ -105,7 +100,6 @@ export async function layout(c: Ctx): Promise<void> {
       "#/media",
       "#/logs/activity",
       "#/logs/problems",
-      "#/logs/conversations",
     ];
     for (const id of ["general", "features", "assistant", "voice", "tools", "memory", "webhooks", "security", "about"])
       pages.push("#/settings/" + id);
@@ -138,7 +132,6 @@ export async function layout(c: Ctx): Promise<void> {
       "#/media",
       "#/logs/activity",
       "#/logs/problems",
-      "#/logs/conversations",
     ];
     for (const id of ["general", "features", "assistant", "voice", "tools", "memory", "webhooks", "security", "about"])
       pages.push("#/settings/" + id);

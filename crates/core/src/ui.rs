@@ -2,8 +2,8 @@
 //!
 //! This file holds the route table ([`ROUTES`]) and the dispatcher ([`handle`]); the handlers are in `ui/` by area:
 //! `auth`, `endpoints`, `status` (overview, logs, diagnostics, audit), `tools` (tools, connections, skills), `notes`,
-//! `settings`, `models` (the model list and the LLM key), `speech` (voices, the test phrase, the speech and realtime
-//! keys), `schedule`, `update` and `page`, with the shared reply and body helpers in `common`.
+//! `settings`, `models` (the model list and the LLM key), `speech` (voices, the test phrase, the speech
+//! key), `schedule` and `page`, with the shared reply and body helpers in `common`.
 //!
 //! * `GET /` and `GET /ui`: one static page. No external assets, works on a phone, built from `portal/` (Preact
 //!   and TypeScript, bundled into the one file). It holds no data, so it needs no credentials; everything it
@@ -54,15 +54,12 @@ use self::models::{llm_key_clear, llm_key_set, models, models_with_key};
 use self::notes::{notes_add, notes_edit, notes_forget, notes_list, notes_search};
 use self::page::page;
 use self::settings::export_settings;
-use self::speech::{
-    realtime_key_clear, realtime_key_set, speak, speech_key_clear, speech_key_set, voices,
-};
-use self::status::{audit, diagnostics, hive_peers, hive_running, logs, overview};
+use self::speech::{speak, speech_key_clear, speech_key_set, voices};
+use self::status::{audit, diagnostics, logs, overview};
 use self::tools::{
     connection_accept, connection_add, connection_enable, connection_test, ext, skill_action,
     skill_add, tool_add, tool_enable, tool_tier,
 };
-use self::update::{update_apply, update_check, update_status};
 
 mod auth;
 mod bodies;
@@ -76,7 +73,6 @@ mod settings;
 mod speech;
 mod status;
 mod tools;
-mod update;
 
 #[cfg(test)]
 mod key_scope_tests;
@@ -133,13 +129,7 @@ enum Id {
     LlmKeyClear,
     SpeechKeySet,
     SpeechKeyClear,
-    RealtimeKeySet,
-    RealtimeKeyClear,
     Voices,
-    HivePeers,
-    UpdateStatus,
-    UpdateCheck,
-    UpdateApply,
     About,
     ScheduleList,
     ScheduleAdd,
@@ -240,18 +230,7 @@ const ROUTES: &[Route] = &[
     r("DELETE", "/api/llm/key", SignedIn, Id::LlmKeyClear),
     r("PUT", "/api/speech/key", SignedIn, Id::SpeechKeySet),
     r("DELETE", "/api/speech/key", SignedIn, Id::SpeechKeyClear),
-    r("PUT", "/api/realtime/key", SignedIn, Id::RealtimeKeySet),
-    r(
-        "DELETE",
-        "/api/realtime/key",
-        SignedIn,
-        Id::RealtimeKeyClear,
-    ),
     r("GET", "/api/voices", SignedIn, Id::Voices),
-    r("GET", "/api/hive/peers", SignedIn, Id::HivePeers),
-    r("GET", "/api/update", SignedIn, Id::UpdateStatus),
-    r("POST", "/api/update/check", SignedIn, Id::UpdateCheck),
-    r("POST", "/api/update/apply", SignedIn, Id::UpdateApply),
     r("GET", "/api/about", SignedIn, Id::About),
     r("GET", "/api/schedule", SignedIn, Id::ScheduleList),
     r("POST", "/api/schedule", SignedIn, Id::ScheduleAdd),
@@ -335,7 +314,7 @@ pub(crate) async fn handle(
         Id::Overview => overview(core),
         Id::Status => json_reply(
             StatusCode::OK,
-            &json!({ "now": core.now(), "status": core.ui_status(), "hive": hive_running(core) }),
+            &json!({ "now": core.now(), "status": core.ui_status() }),
         ),
         Id::Speak => speak(core, body).await,
         Id::EndpointCreate => create(core, body).await,
@@ -378,13 +357,7 @@ pub(crate) async fn handle(
         Id::LlmKeyClear => llm_key_clear(core).await,
         Id::SpeechKeySet => speech_key_set(core, body).await,
         Id::SpeechKeyClear => speech_key_clear(core),
-        Id::RealtimeKeySet => realtime_key_set(core, body).await,
-        Id::RealtimeKeyClear => realtime_key_clear(core),
         Id::Voices => voices(core).await,
-        Id::HivePeers => hive_peers(core),
-        Id::UpdateStatus => update_status(core),
-        Id::UpdateCheck => update_check(core).await,
-        Id::UpdateApply => update_apply(core, body).await,
         Id::About => json_reply(
             StatusCode::OK,
             &json!({ "version": env!("CARGO_PKG_VERSION"), "build": crate::diag::build_info(), "changelog": CHANGELOG }),

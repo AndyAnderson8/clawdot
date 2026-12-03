@@ -1,4 +1,4 @@
-//! 16-bit mono PCM helpers shared by the speech clients, the satellite and realtime voice.
+//! 16-bit mono PCM helpers shared by the speech clients and the satellite.
 //!
 //! Inside ClawDot audio is 16 kHz mono 16-bit little-endian PCM ([`RATE`]). This module reads and writes that
 //! as a WAV file, decodes raw sample bytes, and converts between sample rates. It has no I/O and no

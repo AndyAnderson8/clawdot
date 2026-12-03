@@ -1,4 +1,4 @@
-//! What the portal shows about the running assistant: the overview, the hive peers, recent log lines, the diagnostics file and the audit record.
+//! What the portal shows about the running assistant: the overview, recent log lines, the diagnostics file and the audit record.
 
 use super::common::{Resp, attachment, error, json_reply, query_decode};
 use super::endpoints::endpoint_json;
@@ -53,40 +53,6 @@ pub(super) fn overview(core: &Core) -> Resp {
     json_reply(
         StatusCode::OK,
         &json!({ "now": core.now(), "endpoints": endpoints, "events": events }),
-    )
-}
-
-/// Whether this speaker looks for other speakers, so the page asks `GET /api/hive/peers` only when it can answer
-/// (REQ-CFG-088).
-pub(super) fn hive_running(core: &Core) -> bool {
-    #[cfg(feature = "hive")]
-    {
-        core.hive().is_some()
-    }
-    #[cfg(not(feature = "hive"))]
-    {
-        let _ = core;
-        false
-    }
-}
-
-/// `GET /api/hive/peers`: this speaker's identity and the speakers found on the network (hive milestone H0).
-/// 404 when the build has no hive support or it was not started. Nothing secret is in the answer.
-pub(super) fn hive_peers(core: &Core) -> Resp {
-    #[cfg(feature = "hive")]
-    {
-        let name = core.setting("device_name");
-        if let Some(h) = core.hive() {
-            return json_reply(
-                StatusCode::OK,
-                &h.peers_json(name.as_str().unwrap_or("ClawDot")),
-            );
-        }
-    }
-    let _ = core;
-    error(
-        StatusCode::NOT_FOUND,
-        "the hive is not enabled on this speaker",
     )
 }
 

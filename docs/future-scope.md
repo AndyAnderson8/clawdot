@@ -45,9 +45,8 @@ Open an issue labelled `type:feature` + `scope:proposal` → write or amend a sp
 | **Routines** (e.g. morning briefing on an alarm) | Assistant | Triggers + actions; scheduler exists. | v1.0 shipped |
 | **Ebooks read aloud** | Media | Cloud TTS for long text is costly; revisit with a cost model. | Cost controls proven |
 | **Multi-language** | Voice | English-first for v1.0 (wake word, grammar, prompts). | Wake-word and fast-path grammar localisation plan exists |
-| **Multi-room / announcements between satellites** | Audio | Synchronised audio and announcements between rooms are out of scope. Sharing memories, skills and settings between speakers, and choosing which speaker answers, are planned as the **hive** (roadmap item 25, [R-14](research/14-hive.md)). | Not planned for audio |
+| **Multi-room / announcements between satellites** | Audio | Synchronised audio and announcements between rooms are out of scope. Sharing memories, skills and settings between speakers, and choosing which speaker answers, were studied as the **hive** ([R-14](research/14-hive.md)), which was cut from scope on 2026-12-03. | Not planned for audio |
 | **Display satellites / status screens** | Hardware | Capability model already allows a display. | Real use case |
-| **Realtime voice API** | Voice | Optional speech-to-speech provider for lower delay; tools and safety checks stay in ClawDot. | ClawDot running off the Dot (PC, Pi or relay), and a budget that allows it |
 | **Cloned voice through a provider** | Voice | A voice made from a short recording by a provider, picked from the voice list. Local training is not planned. | Consent rules for whose voice it is |
 | **Zigbee for devices with a radio** | Hardware | Pair and control lights, plugs and sensors locally, as optional tools, without a hub or Home Assistant. | A board or dongle with a Zigbee radio, and a real use case |
 | **Echo Dot Gen 2 firmware port** | Hardware | Opportunistic only; no known unlock for retail units ([R-04](research/04-echo-dot-gen2.md)). An adb-root unit already runs ClawDot as an ordinary process ([R-07](research/07-echo-dot-gen2-hardware.md)), which the board layer builds on. The hardware *budget* is already normative. | Someone gains boot access |
@@ -60,10 +59,18 @@ Open an issue labelled `type:feature` + `scope:proposal` → write or amend a sp
 | **Assistant-slot routing** (second wake word or spoken prefix to ClawDot; the first stays on the base's own assistant) | Assistant | Keeps the base useful as a fallback and avoids a hard dependency. Depends on the B0 finding that a non-HA client can own a slot. Avoid TECHO5's shared-conversation trap (its issue 328). | B0 trial shows the base serves a non-HA client |
 | **Wake-word near-miss capture** (opt-in, local only) | Voice | For the PC/Pi wake engine tuning; on the Dot read the base's score events instead. TECHO5 and EchoMuse have it. | Wake-word eval harness exists |
 | **HTTPS option** for the portal and webhook receiver (off by default) | Security | Webhook secrets cross the LAN in clear text otherwise; `rustls` is already in the lockfile. Self-signed or local CA. | Threat model entry accepted |
-| **Where-to-speak choice for inbox events** (nearest or last-used device) | Audio | Differs from the base's nearest-device-answers (that is for questions). Only matters with two or more satellites. The hive's shared inbox endpoints (R-14, H5) is where this lands. | A second satellite is in use |
-| **Realtime speech-to-speech provider** (user key, opt-in, minute cap) | Voice | TECHO5 shows design and costs (daily minute cap, no memory between turns). Bypasses our STT/LLM/TTS split; reuse its rule that nothing changes state after reading outside content. | Provider interface and cost caps are stable |
+| **Where-to-speak choice for inbox events** (nearest or last-used device) | Audio | Differs from the base's nearest-device-answers (that is for questions). Only matters with two or more satellites. | A second satellite is in use |
 | **ChatGPT-subscription sign-in as an LLM provider** | Providers | LibreEcho does it through an undocumented backend; terms and stability unknown. Watch only. | OpenAI documents a third-party route |
 | **Base-control tool** (volume, mute state, radio, ring effect) exposed to the agent via MCP/HTTP tool | Agent | Entities the base already exposes over ESPHome become one tool. | B2 ESPHome client works |
+
+## Cut from scope
+
+Built once and removed, because they were never used on the device. Bringing one back is a new proposal through the promotion process above.
+
+| Idea | Cut | Record |
+|---|---|---|
+| **Realtime (speech-to-speech) voice**: an optional provider that hears and answers in one streaming connection | 2026-12-03, by the maintainer | [ADR-0020](adr/0020-realtime-voice-provider.md) (withdrawn), spec 0001 REQ-RTV-001 to REQ-RTV-011 (removed) |
+| **The hive**: speakers in one home finding each other and sharing what the household owns | 2026-12-03, by the maintainer | [R-14](research/14-hive.md) (withdrawn), spec 0001 REQ-CFG-088 (removed) |
 
 ## Adding an idea
 Add a row with category, honest notes (including risks), and a concrete promotion condition. Prefer "needs research" over a vague yes.

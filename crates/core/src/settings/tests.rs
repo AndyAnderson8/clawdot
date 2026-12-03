@@ -74,7 +74,7 @@ fn every_row_has_a_unique_key_and_a_default_its_own_check_accepts() {
 fn the_table_keeps_the_old_live_restart_default_and_group_answers() {
     let restart: Vec<_> = FIELDS.iter().filter(|f| !f.live).map(|f| f.key).collect();
     assert_eq!(restart, ["speech_provider", "listen", "public_url"]);
-    assert_eq!(FIELDS.len(), 36);
+    assert_eq!(FIELDS.len(), 26);
     let mut defaults: Vec<_> = built_in_defaults().into_keys().collect();
     defaults.sort();
     let mut want = vec![
@@ -91,17 +91,9 @@ fn the_table_keeps_the_old_live_restart_default_and_group_answers() {
         "plan_speech",
         "progress_speech",
         "notes",
-        "update_check",
         "max_actions_per_day",
         "max_costly_per_day",
         "dry_run",
-        "realtime_enabled",
-        "realtime_voice",
-        "realtime_key_env",
-        "realtime_transcription_model",
-        "realtime_usd_per_min_in",
-        "realtime_usd_per_min_out",
-        "realtime_max_session_secs",
     ];
     want.sort_unstable();
     assert_eq!(defaults, want);
@@ -130,14 +122,6 @@ fn the_table_keeps_the_old_live_restart_default_and_group_answers() {
     assert_eq!(members(Group::Llm), ["llm_url", "llm_model", "llm_key_env"]);
     assert_eq!(members(Group::Speech), ["voice", "speech_language"]);
     assert_eq!(members(Group::Quiet), ["quiet_start", "quiet_end"]);
-    let realtime = members(Group::Realtime);
-    assert!(realtime.len() == 9 && realtime.iter().all(|k| k.starts_with("realtime_")));
-    assert!(
-        FIELDS
-            .iter()
-            .filter(|f| f.key.starts_with("realtime_"))
-            .all(|f| f.group == Group::Realtime)
-    );
 }
 
 #[test]
@@ -202,12 +186,14 @@ fn a_retired_setting_in_an_old_file_is_skipped() {
     let dir = TempDir::new("retired");
     std::fs::write(
         dir.0.join("settings.json"),
-        r#"{"schema":1,"data":{"max_requests_per_day":40,"board":"auto","zone":"Europe/Berlin"}}"#,
+        r#"{"schema":1,"data":{"max_requests_per_day":40,"board":"auto","update_check":false,"zone":"Europe/Berlin"}}"#,
     )
     .unwrap();
     let mut st = open_in(&dir.0, Layer::new(), Layer::new());
     assert_eq!(st.get("zone"), "Europe/Berlin");
     assert!(field("board").is_none(), "the board setting is gone");
+    // REQ-UPD-001 (removed): the updater's switch went with it.
+    assert!(field("update_check").is_none(), "the update switch is gone");
     // An export taken from an older version can still be sent back as it is.
     st.change(&json!({"board": "none", "device_name": "Den"}))
         .unwrap();
@@ -218,6 +204,27 @@ fn a_retired_setting_in_an_old_file_is_skipped() {
             .unwrap()
             .contains_key("board")
     );
+}
+
+// REQ-RTV-008 (removed): a file saved while realtime voice existed still starts, its settings are dropped without a
+// word, and an export taken then can still be sent back.
+#[test]
+fn the_removed_realtime_settings_in_an_old_file_are_skipped() {
+    let dir = TempDir::new("retired-realtime");
+    std::fs::write(
+        dir.0.join("settings.json"),
+        r#"{"schema":1,"data":{"realtime_enabled":true,"realtime_url":"wss://api.openai.com/v1/realtime",
+            "realtime_model":"gpt-realtime","realtime_key_env":"MY_RT_KEY","realtime_max_session_secs":120,
+            "device_name":"Den"}}"#,
+    )
+    .unwrap();
+    let mut st = open_in(&dir.0, Layer::new(), Layer::new());
+    assert_eq!(st.get("device_name"), "Den");
+    st.change(&json!({"realtime_enabled": false, "realtime_voice": "verse", "plan_speech": false}))
+        .unwrap();
+    assert_eq!(st.get("plan_speech"), false);
+    assert!(!st.json().to_string().contains("realtime"));
+    assert!(!st.export().to_string().contains("realtime"));
 }
 
 // REQ-CFG-038
@@ -549,100 +556,6 @@ fn bad_agent_values_are_refused_and_change_nothing() {
     assert_eq!(minute_of_day("7:30"), None);
 }
 
-// REQ-RTV-008, REQ-RTV-005, REQ-CFG-038
-#[test]
-fn realtime_settings_are_layered_validated_live_and_expose_no_key() {
-    let dir = TempDir::new("realtime");
-    let file = layer(&[("realtime_voice", json!("verse"))]);
-    let mut st = open_in(&dir.0, file, Layer::new());
-    assert_eq!(source(&st, "realtime_voice"), "file");
-    st.change(&json!({
-        "realtime_url": "wss://api.openai.com/v1/realtime", "realtime_model": "gpt-realtime",
-        "realtime_usd_per_min_in": 0.05, "realtime_usd_per_min_out": 0.2,
-        "realtime_max_session_secs": 120, "realtime_transcription_model": "gpt-4o-mini-transcribe",
-    }))
-    .unwrap();
-    let live = st.live_values();
-    for k in [
-        "realtime_url",
-        "realtime_model",
-        "realtime_max_session_secs",
-        "realtime_voice",
-    ] {
-        assert!(!live[k].is_null(), "{k} applies without a restart");
-    }
-    assert_eq!(st.json()["restart_needed"], json!([]));
-    assert_eq!(st.json()["realtime"]["configured"], false, "not turned on");
-    assert_eq!(st.json()["realtime"]["provider"], "openai");
-    // Turning it on needs the build and a key; the answer says which is missing.
-    let e = st.change(&json!({"realtime_enabled": true})).unwrap_err();
-    if crate::rtvoice::RtSettings::built() {
-        assert!(e.contains("API key") && e.contains("OPENAI_API_KEY"), "{e}");
-        st.change(&json!({"realtime_key_env": "MY_KEY", "realtime_enabled": true}))
-            .unwrap();
-        assert_eq!(st.json()["realtime"]["configured"], true);
-    } else {
-        assert!(e.contains("does not include realtime voice"), "{e}");
-        assert_eq!(st.json()["realtime"]["built"], false);
-    }
-    let shown = st.json().to_string();
-    let saved = std::fs::read_to_string(dir.0.join("settings.json")).unwrap();
-    assert!(!shown.contains("secret-value") && !saved.contains("secret-value"));
-}
-
-// REQ-RTV-008, REQ-CFG-040
-#[test]
-fn bad_realtime_values_are_refused_with_what_to_fix_and_change_nothing() {
-    let mut st = SettingsState::in_memory(defaults(), false, env_with(&[]));
-    for (patch, needle) in [
-        (json!({"realtime_enabled": "yes"}), "on or off"),
-        (
-            json!({"realtime_url": "https://x/v1", "realtime_model": "m"}),
-            "wss://",
-        ),
-        (
-            json!({"realtime_url": "wss://x y/v1", "realtime_model": "m"}),
-            "wss://",
-        ),
-        (json!({"realtime_url": "wss://x/v1"}), "both"),
-        (json!({"realtime_model": "bad name&x"}), "letters, digits"),
-        (json!({"realtime_key_env": "sk-abc def"}), "NAME"),
-        (
-            json!({"realtime_key_env": "NOT_SET_ANYWHERE"}),
-            "NOT_SET_ANYWHERE is not set",
-        ),
-        (json!({"realtime_usd_per_min_in": -1}), "0 to 100"),
-        (json!({"realtime_usd_per_min_out": "free"}), "0 to 100"),
-        (json!({"realtime_max_session_secs": 5}), "10 to 3600"),
-        (json!({"realtime_max_session_secs": 4000}), "10 to 3600"),
-        (json!({"realtime_enabled": true}), "address and a model"),
-    ] {
-        let e = st.change(&patch).unwrap_err();
-        assert!(e.contains(needle), "{patch}: {e}");
-    }
-    assert!(st.get("realtime_url").is_null() && st.get("realtime_enabled").is_null());
-}
-
-// REQ-SEC-001, REQ-RTV-008: plain ws:// beyond the private network is refused when saved, not later.
-#[test]
-fn a_plain_realtime_address_beyond_the_private_network_is_refused_when_saved() {
-    let mut st = SettingsState::in_memory(defaults(), false, env_with(&[]));
-    let e = st
-        .change(&json!({"realtime_url": "ws://api.openai.com/v1/realtime", "realtime_model": "m"}))
-        .unwrap_err();
-    assert!(e.contains("must not cross the internet unencrypted"), "{e}");
-    assert!(st.get("realtime_url").is_null());
-    for ok in [
-        "ws://192.168.1.9:8000/v1",
-        "ws://localhost:8000",
-        "wss://x.example/v1",
-    ] {
-        st.change(&json!({"realtime_url": ok, "realtime_model": "m"}))
-            .unwrap_or_else(|e| panic!("{ok}: {e}"));
-    }
-}
-
-// REQ-CFG-065
 #[test]
 fn the_export_holds_only_saved_values_and_loads_back_through_the_same_checks() {
     let dir = TempDir::new("export");
@@ -765,10 +678,10 @@ fn rows_of_each_kind_report_what_the_portal_used_to_hold() {
     assert_eq!(f["agent_max_rounds"]["kind"], "whole");
     assert_eq!(
         (
-            f["realtime_max_session_secs"]["min"].as_u64(),
-            f["realtime_max_session_secs"]["max"].as_u64()
+            f["agent_max_rounds"]["min"].as_u64(),
+            f["agent_max_rounds"]["max"].as_u64()
         ),
-        (Some(10), Some(3600))
+        (Some(1), Some(20))
     );
     assert_eq!(f["persona"]["kind"], "long_text");
     assert_eq!(f["persona"]["max_length"], 4000);

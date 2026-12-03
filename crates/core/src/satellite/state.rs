@@ -4,7 +4,6 @@
 
 use super::announcer::{Announce, Registration};
 use super::playback::{Audio, Output};
-use super::realtime::RtLive;
 use super::reply::Reply;
 use super::settings::{Ask, Settings};
 use crate::assistant::Effect;
@@ -40,9 +39,6 @@ pub(super) enum Purpose {
     Announcement(oneshot::Sender<bool>, bool),
     /// A phrase spoken while a turn works.
     Progress,
-    /// The closing line of a realtime session. The session's end waits in `SessionState::finished` without
-    /// audio; the speech fills it in when it is made.
-    Closing,
 }
 
 /// Speech being made for the speaker. The event loop polls it beside its other events, so a slow speech
@@ -89,7 +85,7 @@ impl<S, T> Env<S, T> {
 pub(super) struct Pending {
     /// What the dialog asked for during this pass.
     pub(super) steps: Vec<Step>,
-    /// The wake word was heard, or the action button was pressed with no realtime session or turn running. The
+    /// The wake word was heard, or the action button was pressed with no turn running. The
     /// wake word sets it during a turn too; the dialog then turns it into an interrupt.
     pub(super) woke: bool,
 }
@@ -112,17 +108,13 @@ pub(super) struct SessionState {
     pub(super) turn_cancel: Option<CancelToken>,
     pub(super) progress_rx: Option<mpsc::UnboundedReceiver<String>>,
     pub(super) progress_q: VecDeque<String>,
-    /// A finished turn (or the end of a realtime session) waits here until nothing is playing and the progress
-    /// speech is spoken.
+    /// A finished turn waits here until nothing is playing and the progress speech is spoken.
     pub(super) finished: Option<Finished>,
     pub(super) stop_check: Option<StopCheck>,
     /// Speech for an announcement or a progress phrase that is being made.
     pub(super) synth: Option<Synth>,
     /// The reply of a finished turn while it is being synthesised and played, a sentence at a time.
     pub(super) reply: Option<Reply>,
-    /// The optional realtime session and what goes with it (REQ-RTV-009, REQ-RTV-010).
-    pub(super) rt: Option<RtLive>,
-    pub(super) rt_blocked_until: Option<Instant>,
     pub(super) warned_format: bool,
     /// A reset request is honoured from the device itself (loopback) or from a satellite that proved a token.
     pub(super) reset_trusted: bool,
@@ -166,8 +158,6 @@ impl SessionState {
             stop_check: None,
             synth: None,
             reply: None,
-            rt: None,
-            rt_blocked_until: None,
             warned_format: false,
             reset_trusted: settings.peer_loopback || !settings.token_hashes.is_empty(),
             last_reset_ask: None,
@@ -197,26 +187,14 @@ impl SessionState {
     /// phrase needs the turn.
     pub(super) fn drop_stale_synthesis(&mut self) {
         let stale = match self.synth.as_ref().map(|s| &s.purpose) {
-            Some(Purpose::Announcement(..)) => !(self.is_quiet() && self.rt.is_none()),
+            Some(Purpose::Announcement(..)) => !self.is_quiet(),
             Some(Purpose::Progress) => {
                 self.dialog.is_muted() || (self.work.is_none() && self.finished.is_none())
             }
-            // Its text belongs to the waiting session end; only that being gone makes it stale.
-            Some(Purpose::Closing) => self.finished.is_none(),
             None => false,
         };
         if stale {
             self.synth = None;
-        }
-    }
-
-    /// Phase: muting must really stop the microphone, so it ends a realtime session (the session ends when its
-    /// microphone channel closes).
-    pub(super) fn end_realtime_when_muted(&mut self) {
-        if self.dialog.is_muted()
-            && let Some(r) = self.rt.as_mut()
-        {
-            r.mic = None;
         }
     }
 

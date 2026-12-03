@@ -1,5 +1,4 @@
-//! Speech made outside a turn: announcements from elsewhere in the program, progress phrases while a turn works, and
-//! the closing line of a realtime session.
+//! Speech made outside a turn: announcements from elsewhere in the program and progress phrases while a turn works.
 
 use super::announcer::{Announce, Request};
 use super::playback::{Audio, duck, play_audio};
@@ -18,7 +17,7 @@ where
     /// Phase: someone elsewhere in the program wants this speaker to say something.
     pub(super) fn on_announce(&self, st: &mut SessionState, a: Announce) {
         let Announce { request, answer } = a;
-        let idle = st.is_quiet() && st.rt.is_none() && st.synth.is_none();
+        let idle = st.is_quiet() && st.synth.is_none();
         match request {
             Request::Probe => {
                 let _ = answer.send(idle);
@@ -51,7 +50,7 @@ where
     ) -> Result<(), String> {
         match purpose {
             Purpose::Announcement(answer, listen) => {
-                let accepted = !audio.is_empty() && st.is_quiet() && st.rt.is_none();
+                let accepted = !audio.is_empty() && st.is_quiet();
                 if accepted {
                     // Only a line that waits for an answer opens the follow-up window after it (REQ-VOI-007).
                     // It is an alarm that may be snoozed or an agent's question, so it gets the longer window.
@@ -65,11 +64,6 @@ where
                     st.out.audio = Audio::Speech;
                 }
                 let _ = answer.send(accepted);
-            }
-            Purpose::Closing => {
-                if let Some(f) = st.finished.as_mut() {
-                    f.outcome.audio = audio;
-                }
             }
             Purpose::Progress => {
                 if !audio.is_empty() && st.wants_progress_speech() {

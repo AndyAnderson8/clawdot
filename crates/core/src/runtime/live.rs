@@ -8,7 +8,6 @@
 
 use super::{Brain, build_llm, with_agent, zone_for};
 use crate::app::Core;
-use crate::rtvoice::RtSettings;
 use crate::seed::{agent_from, policy_from, quiet_from};
 use crate::settings::{self, Group};
 
@@ -72,14 +71,6 @@ const APPLIERS: &[Applier] = &[
     Applier {
         reads: Reads::Group(Group::Speech),
         apply: speech,
-    },
-    Applier {
-        reads: Reads::Group(Group::Realtime),
-        apply: realtime,
-    },
-    Applier {
-        reads: Reads::Keys(&["update_check"]),
-        apply: update_check,
     },
     Applier {
         reads: Reads::Keys(&["notes"]),
@@ -159,25 +150,6 @@ fn agent(brain: &mut Brain, _core: &Core, live: &Map) {
 fn speech(_brain: &mut Brain, core: &Core, live: &Map) {
     core.speech_handles().apply(live);
 }
-
-fn realtime(brain: &mut Brain, _core: &Core, live: &Map) {
-    brain.rt.set_settings(RtSettings::from_live(live));
-}
-
-#[cfg(feature = "tls")]
-fn update_check(_brain: &mut Brain, core: &Core, live: &Map) {
-    if let Some(u) = core.updater() {
-        u.set_enabled(
-            live.get("update_check")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true),
-        );
-    }
-}
-
-/// A build without `tls` has no update check, so there is nothing to switch.
-#[cfg(not(feature = "tls"))]
-fn update_check(_brain: &mut Brain, _core: &Core, _live: &Map) {}
 
 fn notes(_brain: &mut Brain, core: &Core, live: &Map) {
     if let Some(n) = core.notes() {

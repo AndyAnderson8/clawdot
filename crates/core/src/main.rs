@@ -16,7 +16,6 @@ async fn main() -> ExitCode {
     let env = Env::from_process();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     match argv.first().map(String::as_str) {
-        // Used by an update to check that a new program starts before it replaces the running one.
         Some("--version" | "-V") => {
             println!("clawdot {}", clawdot_core::diag::build_id());
             return ExitCode::SUCCESS;

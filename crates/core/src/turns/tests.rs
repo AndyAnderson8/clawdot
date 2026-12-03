@@ -86,7 +86,6 @@ struct Lab {
     finished: Vec<(Duration, SpeakerId, String)>,
     fired: Vec<Duration>,
     answers: Vec<oneshot::Receiver<Answer>>,
-    others: usize,
 }
 
 fn env(_: &str) -> Option<String> {
@@ -127,7 +126,6 @@ impl Lab {
             finished: Vec::new(),
             fired: Vec::new(),
             answers: Vec::new(),
-            others: 0,
         }
     }
 
@@ -203,7 +201,6 @@ impl Lab {
                             let _ = self.hub.submit(next, 0, || kit);
                         }
                     }
-                    Event::Other(_) => self.others += 1,
                     Event::Lost(_) => {}
                 },
                 _ = tick.tick() => {
@@ -387,89 +384,6 @@ async fn cancel_stops_a_turn_that_runs_beside_the_loop() {
     );
 }
 
-// REQ-AST-027, REQ-RTV-009: a realtime session is a task of its own. A timer rings in the middle of it,
-// and a built-in tool its model calls is run by the loop.
-#[cfg(feature = "realtime")]
-#[tokio::test(flavor = "current_thread")]
-async fn a_realtime_session_does_not_delay_a_timer_and_its_calls_reach_the_loop() {
-    use crate::realtime::ws::accept;
-    use crate::rtvoice::{Job, Realtime, RtSettings};
-    let mut lab = Lab::new(0).await;
-    lab.assistant
-        .call_tool("set_timer", &serde_json::json!({"seconds": 2}))
-        .await
-        .unwrap();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move {
-        let (tcp, _) = listener.accept().await.unwrap();
-        let (mut ws, _) = accept(tcp).await.unwrap();
-        ws.recv().await.unwrap(); // the session setup
-        let call = serde_json::json!({"type": "response.done", "response": {
-            "status": "completed", "output": [{
-                "type": "function_call", "status": "completed", "call_id": "c1",
-                "name": "set_timer", "arguments": "{\"seconds\": 600}"}]}});
-        ws.send_text(&call.to_string()).await.unwrap();
-        ws.recv().await.unwrap(); // the function output
-        ws.recv().await.unwrap(); // the request to speak
-        tokio::time::sleep(Duration::from_millis(900)).await;
-        ws.send_close().await.unwrap();
-    });
-    let settings = RtSettings {
-        enabled: true,
-        url: Some(format!("ws://127.0.0.1:{port}/v1/realtime")),
-        model: Some("m".into()),
-        ..RtSettings::default()
-    };
-    let kit = crate::turns::RtKit {
-        rt: Realtime::new(settings.clone()),
-        settings,
-        key: Some("sk-test".into()),
-        persona: "persona".into(),
-        cfg: TurnConfig::default(),
-        usage: lab.usage.clone(),
-        http: Arc::clone(&lab.http),
-        mcp: Arc::clone(&lab.mcp),
-        ext: Arc::clone(&lab.ext_view),
-        builtin: ToolHost::tool_specs(&lab.assistant),
-        day: 1,
-        clock: Arc::new(FastClock(Instant::now())),
-        conv: Conversation::standard("persona"),
-    };
-    let (_mic_tx, mic) = mpsc::channel(8);
-    let (speaker, _spk_rx) = mpsc::channel(8);
-    let (done, done_rx) = oneshot::channel();
-    lab.hub.spawn_realtime(
-        kit,
-        Job {
-            speaker_id: "sat:a".into(),
-            mic,
-            speaker,
-            done,
-        },
-    );
-    lab.pump(|l| l.others >= 1).await;
-    let ended = lab.started.elapsed();
-    assert!(
-        ended >= Duration::from_millis(850),
-        "the session took its time"
-    );
-    assert_eq!(lab.fired.len(), 1, "the timer rang during the session");
-    assert!(
-        lab.fired[0] < Duration::from_millis(500),
-        "it rang at {:?}, session ended at {ended:?}",
-        lab.fired[0]
-    );
-    assert_eq!(
-        lab.assistant.scheduled().len(),
-        1,
-        "the call the model made set a timer in the loop"
-    );
-    let done = done_rx.await.unwrap();
-    assert!(!done.failed, "{:?}", done.speak);
-    assert_eq!(lab.usage.requests_today(), 1, "the session is one request");
-}
-
 // REQ-AST-027: a task that dies hands the speaker a fresh start and does not wedge the loop.
 #[tokio::test(flavor = "current_thread")]
 async fn a_lost_turn_does_not_wedge_its_speaker() {
@@ -526,7 +440,7 @@ async fn a_result_for_a_dead_turn_is_logged_by_tool_name_only() {
     );
 }
 
-/// REQ-TMR-003: the model (or a realtime session) hears "timer set" only once the timer is on disk, and the
+/// REQ-TMR-003: the model hears "timer set" only once the timer is on disk, and the
 /// loop that serves the call is not held while it waits.
 #[tokio::test(flavor = "current_thread")]
 async fn a_timer_tool_result_waits_for_the_disk_without_holding_the_loop() {

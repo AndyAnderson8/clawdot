@@ -15,7 +15,7 @@ ClawDot listens for a wake word, so privacy is a design requirement. This docume
 | Data | Where it goes | When | Stored by ClawDot? |
 |---|---|---|---|
 | Microphone audio before the wake word | Stays on the device | Always | No |
-| Utterance audio after the wake word | Your speech-to-text service. With the optional realtime voice, the audio streams to that provider for the session | Each turn | No; the service's own policy applies |
+| Utterance audio after the wake word | Your speech-to-text service | Each turn | No; the service's own policy applies |
 | Transcript, conversation history, tool descriptions, tool results, and any notes you asked it to keep that fit the request | Your language-model service | Each turn | History in memory only, bounded, dropped after 10 minutes idle |
 | Reply text | Your text-to-speech service | Each turn | No |
 | Event text from agents (for example a coding agent's last message) | Stored in the device's inbox; sent to your language model to be summarised for speech | When announced | Yes, bounded inbox |
@@ -27,7 +27,6 @@ ClawDot listens for a wake word, so privacy is a design requirement. This docume
 | Provider keys and endpoint tokens | Device only. A key is read from an environment variable, or pasted into the portal and kept in `secrets.json`. Tokens are stored hashed. Keys are masked in the portal and left out of settings exports and diagnostics | n/a | Yes; the key file is private to the service user, not encrypted |
 | Recent warnings and errors | Device only, in memory, redacted, lost at restart | n/a | No |
 | Update check | A request for the latest release page on GitHub (on by default; the `updates.check` setting turns it off) about once a day. It reveals the device's public address to that host and nothing else. Installing needs your confirmation | Daily | The result only |
-| Hive discovery (optional build and flag) | Announces an id label on the local network by mDNS; the device name only if you ask | Only with `--hive-discovery` | The device identity key |
 
 ## What this means in practice
 

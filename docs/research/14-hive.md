@@ -2,6 +2,8 @@
 
 Date: 2026-11-11 · Feeds: roadmap Beyond v1.0 item 20, [future scope](../future-scope.md) (multi-room and where-to-speak rows), a future spec (area code `HIV`, proposed below), a future ADR for the sync design · Builds on: [spec 0002](../specs/0002-resource-budget.md), [spec 0003](../specs/0003-satellite-protocol.md), [ADR-0015](../adr/0015-own-the-device-layer.md), [ADR-0019](../adr/0019-updates-and-remote-access.md), [R-07](07-echo-dot-gen2-hardware.md), [R-11](11-open-source-echo-feature-landscape.md)
 
+Status: **Withdrawn** (2026-12-03). The hive was cut from scope by the maintainer on 2026-12-03; the feature was never used on the device. Milestone H0 (identity and discovery, the `hive` cargo feature, `GET /api/hive/peers` and the portal's Speakers page) was built and is now removed (spec 0001, REQ-CFG-088, removed in 0.74), and no later milestone will be built. The note below is kept as it was, as evidence.
+
 Method: read-only. The repository was read first (specs, ADRs, the stores in `crates/core/src`). External claims come from primary sources fetched on 2026-11-11 and are listed in section 14 with a confidence level. Nothing was run on a device, nothing was installed, no code was copied. This is a research note: it proposes, it does not decide. Decisions become an ADR and spec requirements after the maintainer answers section 12.
 
 ## 0. Summary

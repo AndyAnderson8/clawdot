@@ -23,6 +23,10 @@
   margin: 0;
   max-width: 44ch;
 }
+.blank .btn {
+  white-space: normal;
+  max-width: 100%;
+}
 
 /* Every grid track may shrink below its content, and long words, addresses and tokens wrap. */
 .home > *,

@@ -27,10 +27,9 @@ pub use conversation::{
     CONVERSATION_IDLE_SECS, CONVERSATION_MAX_BYTES, CONVERSATION_MAX_MESSAGES, Conversation,
     PendingAction,
 };
-pub use gate::{answer_held_action, run_proposed_calls};
 pub use host::{ChatBackend, Risk, Tier, ToolHost};
 pub use readback::{MAX_READ_BACK_CHARS, describe_agent_text, describe_generic};
-pub use tools::{ASK_USER, RECALL, RESULT_DETAILS, tools_for};
+pub use tools::{ASK_USER, RECALL, RESULT_DETAILS};
 pub use turn::{
     HeldOutcome, MAX_CALLS_CEILING, MAX_DEADLINE_CEILING_SECS, MAX_ROUNDS_CEILING, Stop, Trigger,
     TurnConfig, TurnCtl, TurnEnd, TurnInputs, TurnResult, run_event_turn_with, run_turn_with,

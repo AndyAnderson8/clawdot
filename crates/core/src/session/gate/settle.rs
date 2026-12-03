@@ -54,8 +54,7 @@ impl<H: ToolHost> Turn<'_, H> {
     }
 
     /// End a turn on a call that was refused for being too long to read back. It counts as a stop for a failed
-    /// call, not as an answer, so a caller that waits for the model to speak (the realtime voice) is told to
-    /// say the host's words.
+    /// call, not as an answer.
     pub(in crate::session::gate) fn finish_too_long(&mut self, tool: &str) -> TurnResult {
         let mut r = take(&mut self.result);
         r.end = TurnEnd::Stopped(Stop::Failures);
@@ -133,23 +132,5 @@ impl<H: ToolHost> Turn<'_, H> {
         } else {
             format!("Suggested action: {what}. Say yes if you want that, or no to drop it.")
         }
-    }
-
-    /// End a turn whose calls came from somewhere other than a model round that could answer next: the words
-    /// are what an empty model reply would have been (REQ-AST-025), "Done." unless the last thing was a
-    /// failure.
-    pub(in crate::session::gate) fn close_after_calls(&mut self) -> TurnResult {
-        if let Some(tool) = self.st.too_long.take() {
-            return self.finish_too_long(&tool);
-        }
-        if self.st.last_fail.is_some() {
-            return failed_turn(self.conv, take(&mut self.result), &self.st);
-        }
-        self.result.speech = "Done.".to_owned();
-        self.conv
-            .history
-            .push(Message::assistant(self.result.speech.clone()));
-        self.conv.trim();
-        take(&mut self.result)
     }
 }

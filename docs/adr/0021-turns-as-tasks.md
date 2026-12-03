@@ -1,6 +1,6 @@
 # ADR-0021: Turns run as tasks beside the main loop
 
-- **Status:** Proposed
+- **Status:** Proposed. Amended 2026-12-03: realtime voice was removed (ADR-0020 withdrawn), so the parts below about realtime sessions no longer apply; turns, speech and MCP connections still run as tasks.
 - **Date:** 2026-11-11
 - **Deciders:** Maintainer
 

@@ -70,7 +70,7 @@ impl App {
         }
     }
 
-    /// A turn task, tool call or realtime session reported.
+    /// A turn task or tool call reported.
     pub async fn on_hub_event(&mut self, ev: HubEvent) {
         match ev {
             HubEvent::Tool(req) => req.serve(&mut self.brain.assistant).await,
@@ -78,12 +78,6 @@ impl App {
                 let (origin, reply, next) = self.finish_turn(*f);
                 self.deliver_confirmed(origin, reply);
                 self.start_next(next);
-            }
-            HubEvent::Other(_) => {
-                // A realtime session ended: its audio cost is in the counters; show how it went.
-                self.brain.save_usage();
-                self.core
-                    .patch_ui_status("realtime", self.brain.rt.status());
             }
             HubEvent::Lost(speaker) => {
                 // The satellite waiting for this answer sees its channel close and says it cannot answer.
@@ -188,7 +182,6 @@ impl App {
                         ..Reply::default()
                     };
                 }
-                HubEvent::Other(_) => {}
             }
         }
     }

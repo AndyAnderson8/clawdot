@@ -15,7 +15,6 @@ const PAGES: { id: string; label: string; intro: string }[] = [
     label: "Problems",
     intro: "Warnings and errors from ClawDot itself, and a file to send with a bug report.",
   },
-  { id: "conversations", label: "Conversations", intro: "What was said to the assistant and what it answered." },
 ];
 
 const LEVELS: [string, string][] = [
@@ -116,34 +115,7 @@ function Problems(): JSX.Element {
   );
 }
 
-/** Conversations are not kept; this says so and what a future option would be. */
-function Conversations(): JSX.Element {
-  return (
-    <div class="stack">
-      <section class="card" id="convcard">
-        <h3>Conversations</h3>
-        <div class="blank">
-          <span class="fico" aria-hidden="true">
-            <svg class="ico" viewBox="0 0 24 24">
-              <path d="M4 5h16v11H9l-5 4Z" />
-            </svg>
-          </span>
-          <h3>Not recorded</h3>
-          <p class="mut">
-            ClawDot does not keep what people say to it or what it answers, because that is private. Activity shows what
-            the assistant did. An option to keep conversation text here, off unless you turn it on and with a way to
-            delete it, is planned.
-          </p>
-          <a class="btn" href="#/logs/activity">
-            See what it did
-          </a>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-/** Everything that says what happened: what the assistant did, what went wrong, and (later) what was said. */
+/** Everything that says what happened: what the assistant did and what went wrong. */
 export function Logs(props: { sub: string }): JSX.Element {
   const page = PAGES.find((p) => p.id === props.sub) ?? PAGES[0] ?? { id: "activity", label: "Activity", intro: "" };
   return (
@@ -161,7 +133,6 @@ export function Logs(props: { sub: string }): JSX.Element {
       </nav>
       {page.id === "activity" ? <Activity embedded /> : null}
       {page.id === "problems" ? <Problems /> : null}
-      {page.id === "conversations" ? <Conversations /> : null}
     </div>
   );
 }

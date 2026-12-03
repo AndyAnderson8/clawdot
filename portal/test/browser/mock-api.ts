@@ -161,13 +161,6 @@ function seed(mode: string): Json {
           ["voice", null, "default"],
           ["speech_language", null, "default"],
           ["speech_provider", "openai", "default"],
-          ["realtime_enabled", false, "default"],
-          ["realtime_url", null, "default"],
-          ["realtime_model", null, "default"],
-          ["realtime_voice", "alloy", "default"],
-          ["realtime_usd_per_min_in", 0.03, "default"],
-          ["realtime_usd_per_min_out", 0.1, "default"],
-          ["realtime_max_session_secs", 300, "default"],
           ["listen", "0.0.0.0:3335", "flag", { ignored: true }],
           ["public_url", null, "default"],
           ["daily_spend_usd", null, "default"],
@@ -180,7 +173,6 @@ function seed(mode: string): Json {
           ["plan_speech", true, "default"],
           ["progress_speech", true, "default"],
           ["notes", false, "default"],
-          ["update_check", true, "default"],
           ["max_actions_per_day", 100, "default"],
           ["max_costly_per_day", 20, "default"],
           ["dry_run", true, "flag", { saved: false }],
@@ -270,20 +262,6 @@ function seed(mode: string): Json {
     ],
     audit: auditSeed(t),
     logs: [{ ts: t - 30, level: "error", text: "could not save the notes: <b>disk full</b>" }],
-    update: {
-      current: "0.1.0-test",
-      enabled: true,
-      source: "api.github.com",
-      last_checked: t - 3600,
-      error: null,
-      available: false,
-      latest: null,
-      can_apply: false,
-      cannot_apply_because: null,
-      supervised: true,
-      phase: "",
-      apply_error: null,
-    },
     notesOn: true,
     speechOn: false,
     keyHint: "sk-or-…c9f2",
@@ -318,13 +296,7 @@ export const MOCK_ROUTES: readonly { method: string; path: string }[] = [
   { method: "DELETE", path: "/api/llm/key" },
   { method: "PUT", path: "/api/speech/key" },
   { method: "DELETE", path: "/api/speech/key" },
-  { method: "PUT", path: "/api/realtime/key" },
-  { method: "DELETE", path: "/api/realtime/key" },
-  { method: "GET", path: "/api/hive/peers" },
   { method: "GET", path: "/api/voices" },
-  { method: "GET", path: "/api/update" },
-  { method: "POST", path: "/api/update/check" },
-  { method: "POST", path: "/api/update/apply" },
   { method: "GET", path: "/api/logs" },
   { method: "GET", path: "/api/diagnostics" },
   { method: "GET", path: "/api/settings" },
@@ -393,11 +365,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       key_url: st["keyHint"] ? String(st["keyUrl"] ?? "") || null : null,
     },
     speech: { key_present: !!st["speechKey"], key_hint: st["speechKey"] || null },
-    realtime: {
-      configured: !!st["realtimeKey"],
-      built: st["realtimeBuilt"] !== false,
-      key_hint: st["realtimeKey"] || null,
-    },
     voice_info: { stt_model: "whisper", tts_model: "voice-1", provider: "speech.example" },
     speech_configured: !!st["speechOn"],
     speakers_listen: "0.0.0.0:3336",
@@ -516,8 +483,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
             quiet_hours: { active: false },
             ...(st["statusExtra"] as Json | undefined),
           },
-          // Like the device: whether it looks for other speakers (REQ-CFG-088).
-          hive: !!st["hive"],
         });
       if (m === "GET" && path === "/api/overview")
         return send(200, { now: now(), endpoints: st["endpoints"], events: st["events"] });
@@ -561,10 +526,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         st["keyUrl"] = String(body.url ?? savedLlmUrl());
         return send(200, { hint: st["keyHint"] });
       }
-      for (const [route, slot] of [
-        ["/api/speech/key", "speechKey"],
-        ["/api/realtime/key", "realtimeKey"],
-      ] as const) {
+      for (const [route, slot] of [["/api/speech/key", "speechKey"]] as const) {
         if (m === "PUT" && path === route) {
           const k = String(body.key ?? "");
           if (/\s/.test(k)) return err(400, "A key is one line of letters, digits and dashes, with no spaces.");
@@ -575,14 +537,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
           st[slot] = "";
           return send(200, { hint: null });
         }
-      }
-      if (m === "GET" && path === "/api/hive/peers") {
-        if (!st["hive"]) return err(404, "not found");
-        return send(200, {
-          discovery: "native",
-          self: { id: "5e56829b0991be4b6be71bba3f639cac", name: "Kitchen Dot", port: 3335 },
-          peers: st["hive"],
-        });
       }
       if (m === "DELETE" && path === "/api/llm/key") {
         st["keyHint"] = "";
@@ -599,20 +553,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
           ],
           source: "builtin",
         });
-      }
-      if (m === "GET" && path === "/api/update") return send(200, st["update"]);
-      if (m === "POST" && path === "/api/update/check") {
-        const u = st["update"] as Json;
-        u["last_checked"] = now();
-        return send(200, u);
-      }
-      if (m === "POST" && path === "/api/update/apply") {
-        const u = st["update"] as Json;
-        if (!u["latest"] || body.version !== u["latest"].version)
-          return err(409, "That version is not a newer one than this. Check for updates again.");
-        if (!u["can_apply"]) return err(409, String(u["cannot_apply_because"]));
-        u["phase"] = "installing";
-        return send(202, u);
       }
       if (m === "GET" && path === "/api/logs")
         return send(200, {

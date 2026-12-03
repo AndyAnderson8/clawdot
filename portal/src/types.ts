@@ -34,7 +34,6 @@ export interface HardwareInfo {
 
 export interface Status {
   hardware?: HardwareInfo;
-  realtime?: { active?: boolean; last_error?: string | null };
   clock_valid?: boolean;
   llm?: { configured?: boolean; model?: string | null };
   usage?: {
@@ -199,8 +198,6 @@ export interface Settings {
   llm?: KeyState;
   /** The speech service's key: whether one is in place, and the masked end of a pasted one. Never the key. */
   speech?: { key_present?: boolean; key_hint?: string | null };
-  /** Realtime voice: whether it can run, whether this build has it, and the masked end of a pasted key. */
-  realtime?: { configured?: boolean; built?: boolean; key_hint?: string | null };
   voice_info?: { stt_model?: string; tts_model?: string; provider?: string | null };
   speech_configured?: boolean;
   speakers_listen?: string;
@@ -265,26 +262,4 @@ export interface LogLine {
 export interface LogList {
   lines: LogLine[];
   max_lines: number;
-}
-
-/** What `GET /api/update` says (REQ-UPD-005). */
-export interface UpdateRelease {
-  version: string;
-  notes: string;
-  page: string;
-}
-export interface UpdateStatus {
-  current: string;
-  enabled: boolean;
-  source: string;
-  last_checked: number | null;
-  error: string | null;
-  available: boolean;
-  latest: UpdateRelease | null;
-  can_apply: boolean;
-  cannot_apply_because: string | null;
-  supervised: boolean;
-  /** Empty when idle; otherwise downloading, verifying, installing, installed, restarting or failed. */
-  phase: string;
-  apply_error: string | null;
 }

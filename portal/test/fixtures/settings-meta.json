@@ -130,60 +130,6 @@
     "kind": "time",
     "live": true
   },
-  "realtime_enabled": {
-    "group": "realtime",
-    "kind": "flag",
-    "live": true
-  },
-  "realtime_key_env": {
-    "group": "realtime",
-    "kind": "secret_name",
-    "live": true
-  },
-  "realtime_max_session_secs": {
-    "group": "realtime",
-    "kind": "whole",
-    "live": true,
-    "max": 3600,
-    "min": 10
-  },
-  "realtime_model": {
-    "group": "realtime",
-    "kind": "text",
-    "live": true,
-    "max_length": 100
-  },
-  "realtime_transcription_model": {
-    "group": "realtime",
-    "kind": "text",
-    "live": true,
-    "max_length": 100
-  },
-  "realtime_url": {
-    "group": "realtime",
-    "kind": "url",
-    "live": true
-  },
-  "realtime_usd_per_min_in": {
-    "group": "realtime",
-    "kind": "money",
-    "live": true,
-    "max": 100.0,
-    "min": 0.0
-  },
-  "realtime_usd_per_min_out": {
-    "group": "realtime",
-    "kind": "money",
-    "live": true,
-    "max": 100.0,
-    "min": 0.0
-  },
-  "realtime_voice": {
-    "group": "realtime",
-    "kind": "text",
-    "live": true,
-    "max_length": 64
-  },
   "speech_language": {
     "group": "speech",
     "kind": "language",
@@ -198,11 +144,6 @@
     "group": "own",
     "kind": "choice",
     "live": false
-  },
-  "update_check": {
-    "group": "own",
-    "kind": "flag",
-    "live": true
   },
   "voice": {
     "group": "speech",

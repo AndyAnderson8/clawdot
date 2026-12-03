@@ -151,8 +151,8 @@ jobs:
 
   # The binary that actually runs on the Echo Dot Gen 2 (architecture review D1, spec 0002 REQ-NFR-103):
   # armv7 musl, release profile (stripped, see Cargo.toml), the default features plus the Dot's.
-  #   dot  = esphome-satellite,esphome-noise              what dot-ssh.md deploys
-  #   full = dot + hive,realtime                          everything the Dot could run
+  #   dot  = esphome-satellite,esphome-noise              what dot-ssh.md deploys, and every optional feature there is
+  # (The `full` variant built `dot` plus the hive and realtime voice; both were removed on 2026-12-03.)
   # Built with `cross` (container with a musl gcc), pinned below. Chosen over cargo-zigbuild because it needs no
   # linker wrappers and the image is a fixed, versioned toolchain, so the result does not move with a zig release;
   # the cost is the image pull. Fails when the stripped binary is over 8 MiB; the size and the change since the
@@ -173,8 +173,6 @@ jobs:
         include:
           - name: dot
             features: "esphome-satellite,esphome-noise"
-          - name: full
-            features: "esphome-satellite,esphome-noise,hive,realtime"
     steps:
       - uses: actions/checkout@v7
         with:

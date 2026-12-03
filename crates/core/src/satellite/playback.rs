@@ -12,9 +12,8 @@ pub(super) const DOWNLINK_CHUNK: usize = 4096;
 /// Volume change for "louder" and "quieter", in percent.
 pub(super) const VOLUME_STEP: u8 = 10;
 
-/// What the satellite's speaker is doing for this session. One value, because the kinds exclude each other: a
-/// realtime session starts only when the speaker is quiet, and progress speech and announcements start only
-/// when it is idle, so no two are ever on at once.
+/// What the satellite's speaker is doing for this session. One value, because the kinds exclude each other:
+/// progress speech and announcements start only when it is idle, so no two are ever on at once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Audio {
     /// Nothing is playing.
@@ -24,8 +23,6 @@ pub(super) enum Audio {
     Speech,
     /// A phrase spoken while the turn works; the dialog does not move on when it ends.
     Progress,
-    /// A reply from the realtime session; its end must not open the follow-up window.
-    Realtime,
 }
 
 /// What the music on the satellite is doing. Paused-for-speech is a state of its own, so music cannot be both
@@ -72,12 +69,6 @@ pub(super) async fn on_playback_done<W: AsyncWrite + Unpin>(
 ) -> Result<(), String> {
     match std::mem::take(&mut st.out.audio) {
         Audio::Idle => {}
-        Audio::Realtime => {
-            // A reply from the session ended. The session itself goes on listening.
-            if st.rt.is_some() {
-                send(wr, &Message::SetIndicator(Indicator::Listening)).await?;
-            }
-        }
         Audio::Progress => {
             // Progress speech ended; the turn is still running, so the dialog does not move on.
             st.dialog.set_output_playing(false);

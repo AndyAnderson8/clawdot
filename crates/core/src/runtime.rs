@@ -2,22 +2,18 @@
 //! usage counters), how the language model client is built, live settings (`apply_live`) and the status snapshot
 //! for the web UI. What the loop does with events is on [`crate::app_loop::App`].
 
-use crate::app::Core;
 use crate::assistant::Assistant;
 use crate::config::AgentConfig;
 use crate::connects::{Connects, Done};
 use crate::extensions::{ExtOp, Extensions, ToolSets, WithPolicy};
 use crate::httptools::{HttpTools, WithHttp};
 use crate::mcp::{McpClient, WithMcp};
-use crate::rtvoice::{self, Realtime};
 use crate::sched::{Clock, Fired, FixedOffset, Ts, Zone};
 use crate::seed::Resolved;
-#[cfg(feature = "realtime")]
-use crate::session::Conversation;
 use crate::session::{ToolHost, TurnConfig};
 use crate::store::JsonStore;
 use crate::transport::HttpBackend;
-use crate::turns::{Hub, Reply, TurnKit};
+use crate::turns::{Reply, TurnKit};
 use crate::usage::UsageTracker;
 use std::sync::Arc;
 use std::time::Duration;
@@ -152,8 +148,6 @@ pub struct Brain {
     pub(crate) hardware: crate::hardware::Hardware,
     /// A speech provider (address and speech model) is configured, so a speaker has a voice (REQ-CFG-070).
     pub(crate) voice_configured: bool,
-    /// The optional realtime voice: its settings, status and the way sessions reach this loop.
-    pub(crate) rt: Realtime,
     /// MCP connections being made beside the loop, for servers added in the portal.
     pub(crate) connects: Connects,
 }
@@ -214,18 +208,6 @@ impl Brain {
     #[must_use]
     pub fn usage_handles(&self) -> (UsageTracker, JsonStore) {
         (self.usage.clone(), self.usage_store.clone())
-    }
-
-    /// The realtime voice, for the satellites that start its sessions.
-    #[must_use]
-    pub fn realtime(&self) -> &Realtime {
-        &self.rt
-    }
-
-    /// The receiving end of realtime session requests. Call once, at start-up.
-    #[must_use]
-    pub fn attach_realtime(&self) -> tokio::sync::mpsc::Receiver<rtvoice::Job> {
-        self.rt.attach()
     }
 
     /// The receiving end of finished MCP connections, or `None` if it was already taken.
@@ -355,7 +337,6 @@ impl Brain {
             "satellites": satellites,
             "speaker": who,
             "voice": { "configured": self.voice_configured },
-            "realtime": self.rt.status(),
             // The satellite does not yet say whether it is muted or busy; both read as "not available".
             "muted": false,
             "quiet_hours": { "set": quiet_set, "active": quiet_active },
@@ -363,52 +344,6 @@ impl Brain {
             "stations": stations,
             "scheduled": scheduled,
         })
-    }
-
-    /// Start a realtime voice session for a speaker (REQ-RTV-009) as a task beside this loop (ADR-0021). The
-    /// tools run through the same gate, audit log and notes as any turn; the cap is checked before the
-    /// connection opens and audio cost is added while it runs. The session lasts at most `max_session_secs`
-    /// and nothing else waits for it. Without the `realtime` feature no session can be configured; a stray job
-    /// is answered at once.
-    pub fn start_realtime(&mut self, job: rtvoice::Job, core: &Core, hub: &mut Hub) {
-        #[cfg(feature = "realtime")]
-        {
-            self.rt.set_error(None);
-            core.patch_ui_status("realtime", self.rt.status());
-            // A fresh conversation per session: it holds the transcript and any held action in memory only.
-            let mut conv = Conversation::standard(self.persona.clone());
-            if let Some(a) = core.audit() {
-                conv.set_audit(a);
-            }
-            if let Some(n) = core.notes() {
-                conv.set_notes(n);
-            }
-            let kit = crate::turns::RtKit {
-                settings: self.rt.settings(),
-                key: self.rt.key(),
-                persona: self.persona.clone(),
-                cfg: self.llm.as_ref().map(|l| l.cfg.clone()).unwrap_or_default(),
-                usage: self.usage.clone(),
-                http: Arc::clone(&self.http_tools),
-                mcp: Arc::clone(&self.mcp),
-                ext: Arc::clone(&self.ext_view),
-                builtin: ToolHost::tool_specs(&self.assistant),
-                day: self.assistant.local_day(),
-                clock: Arc::clone(&self.clock),
-                conv,
-                rt: self.rt.clone(),
-            };
-            hub.spawn_realtime(kit, job);
-        }
-        #[cfg(not(feature = "realtime"))]
-        {
-            let _ = (core, hub);
-            let _ = job.done.send(rtvoice::Done {
-                speak: Some("This build has no realtime voice.".into()),
-                failed: true,
-                effects: Vec::new(),
-            });
-        }
     }
 
     /// Answer locally if the fast path can (timers, alarms, music). `None` means the model is needed.

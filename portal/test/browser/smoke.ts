@@ -23,7 +23,6 @@ import * as settingsTheme from "./areas/settings-theme.ts";
 import * as settingsVoice from "./areas/settings-voice.ts";
 import * as signin from "./areas/signin.ts";
 import * as tools from "./areas/tools.ts";
-import * as updates from "./areas/updates.ts";
 import * as webhooks from "./areas/webhooks.ts";
 
 const chrome = findChrome();
@@ -57,7 +56,6 @@ await layout.layout(c);
 await settingsNumbers.settingsNumbers(c);
 await settingsAbout.settingsAbout(c);
 await activity.logs(c);
-await updates.updates(c);
 await layout.crossCutting(c);
 await layout.lightScreenshots(c);
 await resilience.resilience(c);

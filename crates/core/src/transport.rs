@@ -512,7 +512,7 @@ impl Connector {
     }
 
     /// Open a connection to `endpoint`, with TLS when its URL asks for it, and hand back the stream. The one
-    /// place a connection is made: HTTP requests and the realtime WebSocket both start here.
+    /// place a connection is made: every HTTP request starts here.
     ///
     /// # Errors
     /// [`DialError`] saying which step failed.

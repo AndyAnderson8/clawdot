@@ -25,8 +25,10 @@ pub const LLM_KEY: &str = "llm_key";
 /// the key to that one service, so a key kept for one provider is never sent to another (REQ-CFG-082).
 pub const LLM_KEY_URL: &str = "llm_key_url";
 
-/// The name the realtime voice key is kept under.
-pub const REALTIME_KEY: &str = "realtime_key";
+/// Keys that were kept for a feature that was removed (`realtime_key`: realtime voice, REQ-RTV-008, removed). A file
+/// written by an older version may still hold one. It is never offered, and the next change to the file drops it, so
+/// a key nothing uses does not stay on the device.
+pub const RETIRED: &[&str] = &["realtime_key"];
 /// The name the speech-service key is kept under (REQ-VOI-023).
 pub const SPEECH_KEY: &str = "speech_key";
 
@@ -70,7 +72,7 @@ impl Secrets {
         // to overwrite one that could not be read.
         let keys = store
             .load::<BTreeMap<String, String>>()
-            .map(Keys)
+            .map(|all| Keys(without_retired(all)))
             .unwrap_or_default();
         Self {
             store: Some(store),
@@ -199,7 +201,7 @@ impl Secrets {
     /// back with one key would lose the others.
     fn load_for_update(store: &JsonStore) -> Result<BTreeMap<String, String>, String> {
         match store.load::<BTreeMap<String, String>>() {
-            Ok(all) => Ok(all),
+            Ok(all) => Ok(without_retired(all)),
             Err(StoreError::Corrupt(_)) => Ok(BTreeMap::new()),
             Err(e) => Err(format!(
                 "The stored keys could not be read, so none was changed: {e}"
@@ -222,6 +224,12 @@ impl Secrets {
     pub fn hint(&self, name: &str) -> Option<String> {
         self.get(name).map(|k| mask(&k))
     }
+}
+
+/// The stored keys without the retired ones ([`RETIRED`]).
+fn without_retired(mut all: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    all.retain(|k, _| !RETIRED.contains(&k.as_str()));
+    all
 }
 
 /// A key as pasted, trimmed, or the reason it cannot be one.
@@ -356,6 +364,33 @@ mod tests {
                 "{name} was lost to a concurrent save"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // REQ-RTV-008 (removed): the realtime key an older version kept loads quietly, is never offered, and the next
+    // write leaves it out of the file.
+    #[test]
+    fn a_retired_key_is_never_offered_and_the_next_write_drops_it() {
+        let dir =
+            std::env::temp_dir().join(format!("clawdot-secrets-retired-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = JsonStore::new(dir.join("secrets.json"), SCHEMA);
+        let mut old = BTreeMap::new();
+        old.insert(
+            "realtime_key".to_owned(),
+            "sk-realtime-0123456789".to_owned(),
+        );
+        old.insert(SPEECH_KEY.to_owned(), "sk-speech-0123456789".to_owned());
+        file.save(&old).unwrap();
+        let s = Secrets::in_dir(&dir);
+        assert!(s.get("realtime_key").is_none() && s.hint("realtime_key").is_none());
+        assert!(s.get(SPEECH_KEY).is_some());
+        s.set(LLM_KEY, "sk-llm-0123456789").unwrap();
+        let kept: BTreeMap<String, String> = file.load().unwrap();
+        assert_eq!(
+            kept.keys().map(String::as_str).collect::<Vec<_>>(),
+            [LLM_KEY, SPEECH_KEY]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
