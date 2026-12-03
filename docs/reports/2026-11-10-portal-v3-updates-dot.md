@@ -14,7 +14,7 @@ What was done in one long session, what is proven and what is not, and what is w
 
 **Recovery code removed (built, core tests pass).** No code is made, shown or asked for, in the core, the portal or the docs. A forgotten password is handled by holding the speaker's action button (a short reset window) or by `clawdot --reset-admin`. The default device name is now "ClawDot", never the machine's host name.
 
-**Updates (built, tested against fakes; never run against a real release).** ClawDot checks for a newer release once a day, on demand, and tells the person; it installs only on confirmation and only a release signed with the project's Ed25519 key (REQ-UPD-001 to 011, [guide](../guides/updates.md), [ADR-0019](../adr/0019-updates-and-remote-access.md)). 13 unit tests, an API test and 3 browser flows cover it. Against the real release list it answers 404 because there is no release yet, and says so in plain words.
+**Updates (built, tested against fakes; never run against a real release).** ClawDot checks for a newer release once a day, on demand, and tells the person; it installs only on confirmation and only a release signed with the project's Ed25519 key (REQ-UPD-001 to 011, [ADR-0019](../adr/0019-updates-and-remote-access.md); the updater and its guide were removed on 2026-12-03). 13 unit tests, an API test and 3 browser flows cover it. Against the real release list it answers 404 because there is no release yet, and says so in plain words.
 
 **Process.** The streamlined checks (path-scoped, with a nightly browser job) landed on `dev`. A temporary stabilization landing mode landed on `dev` (ADR-0018 on `dev`); it skips the CI wait for landings into `dev` until `scripts/gate-mode` is set back to `full`.
 
@@ -36,7 +36,7 @@ What was done in one long session, what is proven and what is not, and what is w
 ## Needs the maintainer
 
 1. Set the portal password on the Dot and say "Alexa" to hear a reply (latency was about 7 seconds before).
-2. Create the update signing key ([guide](../guides/updates.md)) and decide whether releases will live on GitHub, so the update button can install. Until then it announces only.
+2. Create the update signing key (moot: the updater was removed on 2026-12-03) and decide whether releases will live on GitHub, so the update button can install. Until then it announces only.
 3. The GitHub ruleset on `dev` may reject direct pushes now that landings skip CI: relax it as `docs/process/repo-settings.md` says, or return `scripts/gate-mode` to `full`.
 4. Whether to rewrite history before the first release (personal strings are still in old commits).
 5. Anything in the [open questions](../open-questions.md) added today.

@@ -59,9 +59,11 @@ The headline feature (talk back to coding agents) crosses into a high-risk area:
 - Physical attacks on the device (flash extraction, debug ports).
 - Compromise of the user's LLM/STT/TTS provider accounts beyond key hygiene.
 - Public-internet exposure of the device (explicitly unsupported; use a VPN or tunnel).
+- Replacing the program. ClawDot does not update itself and has no route that installs a program (the in-portal updater was removed, [ADR-0019](../adr/0019-updates-and-remote-access.md), withdrawn). A new build reaches a device only through the maintainer's key-only SSH push ([guide](../guides/dot-ssh.md)), so the risk is the maintainer's SSH key and build machine, not a release channel the device trusts.
 
 ## 6. Review log
 
 | Date | Milestone | Reviewer | Notes |
 |---|---|---|---|
 | 2026-11-07 | M0 | Maintainer | Initial draft |
+| 2026-12-03 | A6 | Maintainer | The in-portal updater was removed: no route installs a program; updates are the maintainer's SSH push (section 5) |

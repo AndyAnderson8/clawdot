@@ -18,7 +18,6 @@ ClawDot has three goals:
 - **Remembers what you ask it to**, and follows skills you write or import ([memory and skills](docs/guides/memory-and-skills.md)).
 - **Has a web portal** built into the program for setup, settings, tools, activity and logs. Nothing is installed in the browser and nothing is loaded from elsewhere.
 - **Speech services are your choice:** an OpenAI-style server (including [one that runs on your own machine](docs/guides/local-speech.md)), ElevenLabs or Deepgram, and an optional realtime voice service ([speech providers](docs/guides/speech-providers.md)).
-- **Updates itself** only with releases signed by the project key, and only when you confirm ([updates](docs/guides/updates.md)).
 
 ## Status
 
@@ -26,7 +25,7 @@ ClawDot has three goals:
 
 | Area | State |
 |---|---|
-| Core: turns, tools, the gate, inbox, portal, settings, updates | Built, covered by about 850 unit tests, a whole-process test suite and replayed evaluation scenarios, run on every change |
+| Core: turns, tools, the gate, inbox, portal, settings | Built, covered by about 850 unit tests, a whole-process test suite and replayed evaluation scenarios, run on every change |
 | Runs on a small ARM speaker | Shown on one Echo Dot (2nd generation) running a Linux image: 3.5 MB program, about 3 MB of memory |
 | Voice loop end to end | Works with a local speech server; time to the first spoken word is being worked on |
 | Realtime voice, ElevenLabs, Deepgram | Built and tested against stand-ins; not yet proven against the real services |

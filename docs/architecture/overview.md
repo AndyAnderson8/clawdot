@@ -27,7 +27,7 @@ The satellite can be a computer (the reference satellite), a board running the d
 
 | Crate | What it is today |
 |---|---|
-| `crates/core` | The `clawdot` program: dialog, turns, tools and the gate, inbox, timers, notes, settings, the HTTP server, the MCP server and client, the portal's API, the updater. About 3.4 MB stripped for the Dot build. |
+| `crates/core` | The `clawdot` program: dialog, turns, tools and the gate, inbox, timers, notes, settings, the HTTP server, the MCP server and client, the portal's API. About 3.4 MB stripped for the Dot build. |
 | `crates/protocol` | The wire format between core and satellite: framing, typed messages, the bridge reply types. No I/O, no async runtime. |
 | `crates/satellite` | A reference satellite using only the standard library. Its device is a WAV file or a command, for development. |
 | `crates/device` | The portable device daemon: board files, a capability model, LED states, buttons, tones, quiet hours, and the wake-engine seam, over the satellite protocol. |
@@ -75,9 +75,9 @@ Agents post to `POST /hook/{endpoint}` or `POST /api/announce`, or call the core
 
 The portal is one static page with no external assets. Settings (`settings.rs`) are one table with a row per setting, layered: defaults, the configuration file, `settings.json` (what the portal saved), flags. Most apply without a restart ([configuration.md](configuration.md)). Provider keys pasted into the portal go to `secrets.json` (mode 0600, never returned whole, never in an export). A key can instead be named by an environment variable.
 
-### The updater
+### Updates
 
-`update.rs` checks a release page about once a day, and installs only on confirmation, only a release whose checksum file carries a valid signature from the project key, and keeps the previous program ([updates guide](../guides/updates.md), [ADR-0019](../adr/0019-updates-and-remote-access.md)).
+The program does not update itself. A new build is copied to an Echo Dot over SSH by `scripts/dev/dot-push.sh`, which keeps the old one as `clawdot.prev`; the supervisor script `scripts/dev/dot-run.sh` puts it back if the new one keeps crashing at start ([dot-ssh guide](../guides/dot-ssh.md), [ADR-0022](../adr/0022-what-a-speaker-shares.md)). The in-portal updater was removed ([ADR-0019](../adr/0019-updates-and-remote-access.md), withdrawn); what an install that had it leaves behind is described under section 5.
 
 ### Satellites and voice
 
@@ -104,10 +104,11 @@ Everything is in the data directory (`--data-dir`, default `./clawdot-data`). No
 | `audit-counts.json` | The day's counts of actions and costly actions, for the daily caps |
 | `memory.json` | Notes the user asked to keep (only if enabled) |
 | `tools.json`, `connections.json`, `skills.json` | Tools, MCP connections and skills managed in the portal |
-| `update.json` | Update-check state |
 | `hive-identity.json` | The device's identity key (only with `hive`) |
 
 The configuration file you write by hand is never rewritten by the core.
+
+A data directory from a build that had the updater may still hold `update.json` and `update-pending`. Nothing reads them, so they are left alone and can be deleted; the saved `update_check` setting is skipped like any retired setting.
 
 ## 6. Resource budget
 
