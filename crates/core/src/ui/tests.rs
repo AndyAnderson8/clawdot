@@ -1601,6 +1601,40 @@ async fn model_list_status_follows_the_kind_of_failure() {
     }
 }
 
+// REQ-INB-042: a device keeps at most MAX_ENDPOINTS webhooks; one more is refused with a plain 409, and removing one
+// makes room again.
+#[tokio::test]
+async fn webhooks_beyond_the_limit_are_refused_with_a_plain_message() {
+    use crate::inbox::endpoint::MAX_ENDPOINTS;
+    let p = start(false).await;
+    assert_eq!(
+        call(&p, "POST", "/api/setup", "", r#"{"mode":"open"}"#)
+            .await
+            .0,
+        200
+    );
+    for i in 0..MAX_ENDPOINTS {
+        let body = format!(r#"{{"name":"ep{i}","adapter":"generic"}}"#);
+        assert_eq!(
+            call(&p, "POST", "/api/endpoints", "", &body).await.0,
+            201,
+            "{i}"
+        );
+    }
+    let one_more = r#"{"name":"one-more","adapter":"generic"}"#;
+    let (s, v) = call(&p, "POST", "/api/endpoints", "", one_more).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("remove one"), "{v}");
+    assert_eq!(
+        call(&p, "DELETE", "/api/endpoints/ep0", "", "").await.0,
+        200
+    );
+    assert_eq!(
+        call(&p, "POST", "/api/endpoints", "", one_more).await.0,
+        201
+    );
+}
+
 // REQ-NFR-116: large bodies are read typed, so the wrong shape is refused at once with the route's own words, and the
 // right shape still works.
 #[tokio::test]

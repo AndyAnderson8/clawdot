@@ -538,7 +538,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: An endpoint with that name exists.
+          description: >-
+            An endpoint with that name exists, or the device already keeps the most endpoints it allows (64,
+            REQ-INB-042); the message says which.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
