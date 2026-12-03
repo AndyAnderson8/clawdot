@@ -367,6 +367,9 @@ impl Client {
             .endpoint
             .request_builder(method, &format!("{base}{path}"), "clawdot")
             .header("content-type", content_type);
+        for (name, value) in provider_headers(&self.endpoint.host) {
+            req = req.header(*name, *value);
+        }
         let key = self.current_key();
         if key.is_empty() && self.wire.needs_key() {
             return Err(ProviderError::NoKey(format!(
@@ -438,6 +441,17 @@ pub fn names_in(v: &Value) -> Vec<String> {
     names
 }
 
+/// Headers a provider insists on beyond the key. Anthropic's OpenAI-compatible address takes chat requests without
+/// more, but its list of models (`GET /v1/models`, which the portal asks to check a pasted key, REQ-CFG-081) is refused
+/// with 400 unless the request names an API version.
+fn provider_headers(host: &str) -> &'static [(&'static str, &'static str)] {
+    if host.eq_ignore_ascii_case("api.anthropic.com") {
+        &[("anthropic-version", "2023-06-01")]
+    } else {
+        &[]
+    }
+}
+
 /// `GET base_url + path` from an OpenAI-style server (`Authorization: Bearer`, worded as `wire` words it) and read
 /// the names in the list it returns. `what` is the plural noun used in messages ("voices", "models"). No stored key
 /// is used; the caller passes the one in force.
@@ -463,4 +477,27 @@ pub async fn list_names(
         )));
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod provider_header_tests {
+    use super::provider_headers;
+
+    // REQ-CFG-081: Anthropic's model list is asked for with the API version it requires, and no other server is sent it.
+    #[test]
+    fn anthropic_is_sent_its_api_version_and_others_nothing_extra() {
+        assert_eq!(
+            provider_headers("api.anthropic.com"),
+            &[("anthropic-version", "2023-06-01")]
+        );
+        assert_eq!(provider_headers("API.Anthropic.com").len(), 1);
+        for other in [
+            "openrouter.ai",
+            "api.openai.com",
+            "api.anthropic.com.evil.example",
+            "localhost",
+        ] {
+            assert!(provider_headers(other).is_empty(), "{other}");
+        }
+    }
 }
