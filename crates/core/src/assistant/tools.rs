@@ -48,6 +48,22 @@ fn clock_args(args: &Value) -> Result<(u8, u8), String> {
     Ok((h, m))
 }
 
+/// How a repeating alarm's days are said: "every day", "on weekdays", "on weekends", or the day names.
+fn repeat_words(lang: &crate::lang::Language, mask: u8) -> String {
+    match mask {
+        days::ALL => "every day".into(),
+        days::WEEKDAYS => "on weekdays".into(),
+        days::WEEKEND => "on weekends".into(),
+        _ => {
+            let names: Vec<&str> = (0..7)
+                .filter(|d| mask & (1 << d) != 0)
+                .map(|d| lang.calendar.weekdays[d])
+                .collect();
+            format!("on {}", names.join(", "))
+        }
+    }
+}
+
 /// "mon", "Tuesday", "weekdays", "weekend", "daily" to a weekday mask.
 fn day_mask(names: &[Value]) -> Result<u8, String> {
     let mut mask = 0_u8;
@@ -321,11 +337,31 @@ static TOOLS: &[Tool] = &[
     )
     .needs_clock(),
     Tool::new(
-        "cancel_alarms",
-        "Cancel every alarm.",
+        "list_alarms",
+        "List the alarms and reminders that are set, with when each goes off.",
         || json!({}),
         &[],
+        Assistant::run_list_alarms,
+    )
+    .tier(Rule::Fixed(Tier::ReadOnly))
+    .needs_clock(),
+    Tool::new(
+        "cancel_alarms",
+        "Cancel alarms. With a time (hour and minute) or a label, only the alarms that match; with neither, every alarm.",
+        || {
+            json!({ "hour": {"type":"integer","description":"0 to 23, 24-hour clock"},
+                    "minute": {"type":"integer","description":"0 to 59"},
+                    "label": {"type":"string"} })
+        },
+        &[],
         Assistant::run_cancel_alarms,
+    ),
+    Tool::new(
+        "cancel_reminders",
+        "Cancel reminders. With text, only the reminders whose text contains it; without, every reminder.",
+        || json!({ "text": {"type":"string"} }),
+        &[],
+        Assistant::run_cancel_reminders,
     ),
     Tool::new(
         "set_reminder",
@@ -627,10 +663,105 @@ impl Assistant {
         self.run_media(r)
     }
 
-    fn run_cancel_alarms(&mut self, _args: &Value, _now: Ts) -> Result<String, String> {
-        let n = self.sched.cancel_kind(Kind::Alarm);
+    fn run_list_alarms(&mut self, _args: &Value, now: Ts) -> Result<String, String> {
+        let lines: Vec<String> = self
+            .sched
+            .list(&*self.clock)
+            .into_iter()
+            .filter(|i| matches!(i.kind, Kind::Alarm | Kind::Reminder))
+            .map(|i| {
+                let at = i.due_wall(&*self.clock);
+                let minute = self.zone.local_minute_of_day(at);
+                let clock = format_clock(
+                    self.lang,
+                    u8::try_from(minute / 60).unwrap_or(0),
+                    u8::try_from(minute % 60).unwrap_or(0),
+                );
+                let when = format!(
+                    "{clock} {}",
+                    super::day_phrase(self.lang, &*self.zone, now, at)
+                );
+                match i.kind {
+                    Kind::Reminder => format!("reminder \"{}\" at {when}", i.label),
+                    _ => {
+                        let name = if i.label.is_empty() {
+                            "alarm".to_owned()
+                        } else {
+                            format!("alarm \"{}\"", i.label)
+                        };
+                        match i.repeat {
+                            Some(r) => format!(
+                                "{name} at {clock}, {} (next {when})",
+                                repeat_words(self.lang, r.days)
+                            ),
+                            None => format!("{name} at {when}"),
+                        }
+                    }
+                }
+            })
+            .collect();
+        if lines.is_empty() {
+            return Ok("No alarms or reminders are set.".into());
+        }
+        Ok(lines.join("; "))
+    }
+
+    fn run_cancel_alarms(&mut self, args: &Value, _now: Ts) -> Result<String, String> {
+        let label = opt_text(args, "label").to_lowercase();
+        let at = match (args.get("hour"), args.get("minute")) {
+            (None | Some(Value::Null), None | Some(Value::Null)) => None,
+            _ => Some(clock_args(args)?),
+        };
+        if label.is_empty() && at.is_none() {
+            let n = self.sched.cancel_kind(Kind::Alarm);
+            self.save();
+            return Ok(format!("Cancelled {n} alarm(s)."));
+        }
+        let ids: Vec<u64> = self
+            .sched
+            .list(&*self.clock)
+            .into_iter()
+            .filter(|i| i.kind == Kind::Alarm)
+            .filter(|i| label.is_empty() || i.label.to_lowercase().contains(&label))
+            .filter(|i| {
+                at.is_none_or(|(h, m)| {
+                    let minute = match i.repeat {
+                        Some(r) => u16::from(r.hour) * 60 + u16::from(r.minute),
+                        None => self.zone.local_minute_of_day(i.due_wall(&*self.clock)),
+                    };
+                    minute == u16::from(h) * 60 + u16::from(m)
+                })
+            })
+            .map(|i| i.id)
+            .collect();
+        for id in &ids {
+            let _ = self.sched.cancel(*id);
+        }
         self.save();
-        Ok(format!("Cancelled {n} alarm(s)."))
+        if ids.is_empty() {
+            return Ok("No alarm matches that, so nothing was cancelled.".into());
+        }
+        Ok(format!("Cancelled {} alarm(s).", ids.len()))
+    }
+
+    fn run_cancel_reminders(&mut self, args: &Value, _now: Ts) -> Result<String, String> {
+        let text = opt_text(args, "text").to_lowercase();
+        let ids: Vec<u64> = self
+            .sched
+            .list(&*self.clock)
+            .into_iter()
+            .filter(|i| i.kind == Kind::Reminder)
+            .filter(|i| text.is_empty() || i.label.to_lowercase().contains(&text))
+            .map(|i| i.id)
+            .collect();
+        for id in &ids {
+            let _ = self.sched.cancel(*id);
+        }
+        self.save();
+        if ids.is_empty() {
+            return Ok("No reminder matches that, so nothing was cancelled.".into());
+        }
+        Ok(format!("Cancelled {} reminder(s).", ids.len()))
     }
 
     fn run_set_reminder(&mut self, args: &Value, _now: Ts) -> Result<String, String> {
