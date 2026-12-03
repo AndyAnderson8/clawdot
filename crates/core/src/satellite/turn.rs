@@ -60,6 +60,16 @@ where
         else {
             return Ok(());
         };
+        // Why a turn went wrong goes to the log, never what was said: the person at the speaker hears only the
+        // error cue or an apology, and the log is the one place that tells "heard nothing" from a failing service.
+        for p in &outcome.problems {
+            eprintln!("clawdot: {p}");
+        }
+        if outcome.transcript.is_none() && outcome.reply.is_empty() && outcome.problems.is_empty() {
+            eprintln!(
+                "clawdot: no words were heard in what the speaker sent, so the turn ended with the error cue"
+            );
+        }
         // A reply made sentence by sentence keeps a stop capture open until its first sound.
         let streamed = outcome.audio.is_empty() && !speak.is_empty();
         if !streamed && st.dialog.is_interrupting() {

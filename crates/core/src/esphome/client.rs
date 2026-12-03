@@ -179,14 +179,15 @@ pub async fn run_device_with<S, T>(
             () = &mut shutdown => return,
         };
         match result {
-            Err(e) if e != last => {
+            Err(e) if e != last || started.elapsed() >= Duration::from_secs(10) => {
                 eprintln!("clawdot: esphome {}: {e}", clean(&dev.name));
                 last = e;
             }
             Err(_) => {}
             Ok(()) => last.clear(),
         }
-        // A connection that held for a while starts the backoff over.
+        // A connection that held for a while starts the backoff over, and its end is always logged (above), even
+        // when it ended the way the last one did.
         if started.elapsed() >= Duration::from_secs(10) {
             backoff = timing.backoff_min;
         }
@@ -251,6 +252,12 @@ where
         .await?
         .with_write_timeout(t.dead_after);
     let info = setup(&mut link, t).await?;
+    // Said once per connection, so the log shows when the device became usable (and, after a drop, again).
+    eprintln!(
+        "clawdot: esphome {}: connected to \"{}\"",
+        clean(&dev.name),
+        clean(&info.friendly)
+    );
     link.send(&Msg::SubscribeVoice {
         subscribe: true,
         flags: 1,

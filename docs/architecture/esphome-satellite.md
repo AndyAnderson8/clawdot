@@ -73,6 +73,7 @@ The pipeline speaks a reply [sentence by sentence](speech-latency.md): `audio-st
 - One connection holds one frame plus the reply audio in memory (at most 4 MiB; a streamed reply is held in the same bounded buffer). The file server keeps four files for two minutes and serves only `GET`/`HEAD /esphome/<128-bit token>.wav`.
 - The plaintext API is for a trusted network. Use Noise where the device supports it.
 - Text from a device is untrusted and is clipped and control-character-stripped before it reaches a log line.
+- The log says when a device connects (`esphome <name>: connected to "<its name>"`) and why a connection failed or ended; a failure that repeats the last one is said once, but the end of a connection that held is always said. A turn that ends with the error cue says why: a speech-service failure, or that no words were heard. What was said is never logged.
 
 ## Resetting the administrator password
 
