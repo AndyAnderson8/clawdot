@@ -11,14 +11,12 @@ If documents disagree, the order is: accepted spec, then ADR, then architecture 
 | [guides/quick-start.md](guides/quick-start.md) | Start the program on a computer, choose a model, hear it answer |
 | [guides/local-speech.md](guides/local-speech.md) | Free local speech-to-text and text-to-speech servers |
 | [guides/speech-providers.md](guides/speech-providers.md) | ElevenLabs or Deepgram instead of an OpenAI-style server |
-| [guides/realtime-voice.md](guides/realtime-voice.md) | Optional speech-to-speech voice: build, cost, what is not yet proven |
 | [guides/pc-voice-loop.md](guides/pc-voice-loop.md) | Manual push-to-talk test on a computer |
 | [guides/announce.md](guides/announce.md) | Make the speaker say something from a script or CI (`POST /api/announce`, `clawdot say`) |
 | [guides/hermes-mcp.md](guides/hermes-mcp.md) | Let an agent harness speak and ask you things through the MCP server |
 | [guides/memory-and-skills.md](guides/memory-and-skills.md) | Notes, how they are selected, and importing skills |
 | [guides/updates.md](guides/updates.md) | How updates are checked, verified and installed; how a release is signed |
 | [guides/forgot-password.md](guides/forgot-password.md) | Recover the administrator password |
-| [guides/hive.md](guides/hive.md) | Optional device identity and discovery of other speakers on the network |
 | [recipes/README.md](recipes/README.md) | Ready configurations: [web search](recipes/web-search.md), [Spotify](recipes/spotify.md), [Home Assistant](recipes/home-assistant.md), [GitHub](recipes/github.md), [calendar](recipes/calendar.md), [Claude Code hook](recipes/claude-code-hook.md) |
 | [../bridges/README.md](../bridges/README.md) | ntfy and Discord bridges that make the speaker say messages |
 | [api/README.md](api/README.md) | The HTTP API as an OpenAPI description ([openapi.yaml](api/openapi.yaml)) |
