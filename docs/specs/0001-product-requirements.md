@@ -80,7 +80,7 @@ ClawDot is a voice assistant harness for smart speakers. It listens for a wake w
 
 | ID | Requirement | Pri | Ms | Ver |
 |---|---|---|---|---|
-| REQ-AST-001 | The system MUST talk to any OpenAI-compatible chat-completions endpoint with a configurable base URL, API key, and model. | Must | M1 | T |
+| REQ-AST-001 | The system MUST talk to any OpenAI-compatible chat-completions endpoint with a configurable base URL, API key, and model. Anthropic's address (`https://api.anthropic.com/v1`) MUST be spoken to with its native Messages API, so a model's thinking is returned to it unchanged between the rounds of a turn (models whose thinking is always on lose the reasoning behind their own tool calls otherwise); thinking from earlier turns is not replayed, the system prompt is not changed within a turn, and a changed conversation drops the reasoning instead of failing the turn. | Must | M1 | T |
 | REQ-AST-002 | The system MUST stream LLM output and support native tool calling. | Must | M1 | T |
 | REQ-AST-003 | The assistant MUST decide per turn between answering directly and calling tools, based on tool schemas. | Must | M1 | T |
 | REQ-AST-004 | The system MUST ship built-in tools: timers, alarms, reminders, music control, inbox control. | Must | M3 | T |
