@@ -159,6 +159,7 @@ pub async fn serve(
             let conn = http1::Builder::new()
                 .timer(TokioTimer::new())
                 .header_read_timeout(opts.header_timeout)
+                .max_buf_size(READ_BUFFER)
                 .serve_connection(TokioIo::new(stream), service);
             tokio::select! {
                 _ = conn => {}
@@ -168,6 +169,10 @@ pub async fn serve(
         });
     }
 }
+
+/// The most a connection reads ahead of what its handler has taken (hyper's default is about 400 KB). A request
+/// waiting for its turn to read a large body (REQ-NFR-117) then holds at most this much of the body in memory.
+const READ_BUFFER: usize = 64 * 1024;
 
 /// How long a new connection waits for the slot of the connection it closed.
 const EVICT_WAIT: Duration = Duration::from_millis(250);

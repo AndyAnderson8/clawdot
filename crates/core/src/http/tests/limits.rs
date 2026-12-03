@@ -184,3 +184,24 @@ async fn a_full_server_closes_its_idlest_connection_for_a_newcomer_but_never_a_b
         assert!(!closed_within(s, 50).await, "a busy connection was closed");
     }
 }
+
+// REQ-NFR-117: a connection reads at most READ_BUFFER ahead of its handler, yet a body much larger than that (here
+// 200 KB, under the webhook cap) is still read whole and accepted.
+#[tokio::test(flavor = "current_thread")]
+async fn a_body_larger_than_the_read_buffer_is_still_read_whole() {
+    let h = start(Limits::default(), ServeOptions::default()).await;
+    let auth = bearer(&h.token);
+    let text = "a".repeat(200 * 1024);
+    assert!(text.len() > 3 * READ_BUFFER);
+    let body =
+        format!(r#"{{"hook_event_name":"Notification","message":"{text}","session_id":"s"}}"#);
+    let (status, _, _) = call(
+        h.addr,
+        "POST",
+        "/hook/claude-code",
+        &[("Authorization", &auth)],
+        &body,
+    )
+    .await;
+    assert_eq!(status, 202);
+}
