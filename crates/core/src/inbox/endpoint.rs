@@ -52,7 +52,7 @@ impl fmt::Display for EndpointError {
             ),
             Self::Full => write!(
                 f,
-                "there are already {MAX_ENDPOINTS} webhooks, the most a device keeps; remove one you no longer use first"
+                "a device keeps at most {MAX_ENDPOINTS} webhooks; remove one you no longer use first"
             ),
         }
     }
