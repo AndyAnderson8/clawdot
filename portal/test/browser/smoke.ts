@@ -11,6 +11,7 @@ import * as activity from "./areas/activity.ts";
 import * as clock from "./areas/clock.ts";
 import * as home from "./areas/home.ts";
 import * as layout from "./areas/layout.ts";
+import * as resilience from "./areas/resilience.ts";
 import * as media from "./areas/media.ts";
 import * as settingsAbout from "./areas/settings-about.ts";
 import * as settingsFeatures from "./areas/settings-features.ts";
@@ -59,5 +60,6 @@ await activity.logs(c);
 await updates.updates(c);
 await layout.crossCutting(c);
 await layout.lightScreenshots(c);
+await resilience.resilience(c);
 
 process.exit(await c.report());

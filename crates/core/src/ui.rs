@@ -57,7 +57,7 @@ use self::settings::export_settings;
 use self::speech::{
     realtime_key_clear, realtime_key_set, speak, speech_key_clear, speech_key_set, voices,
 };
-use self::status::{audit, diagnostics, hive_peers, logs, overview};
+use self::status::{audit, diagnostics, hive_peers, hive_running, logs, overview};
 use self::tools::{
     connection_accept, connection_add, connection_enable, connection_test, ext, skill_action,
     skill_add, tool_add, tool_enable, tool_tier,
@@ -65,6 +65,7 @@ use self::tools::{
 use self::update::{update_apply, update_check, update_status};
 
 mod auth;
+mod bodies;
 mod common;
 mod endpoints;
 mod models;
@@ -334,7 +335,7 @@ pub(crate) async fn handle(
         Id::Overview => overview(core),
         Id::Status => json_reply(
             StatusCode::OK,
-            &json!({ "now": core.now(), "status": core.ui_status() }),
+            &json!({ "now": core.now(), "status": core.ui_status(), "hive": hive_running(core) }),
         ),
         Id::Speak => speak(core, body).await,
         Id::EndpointCreate => create(core, body).await,

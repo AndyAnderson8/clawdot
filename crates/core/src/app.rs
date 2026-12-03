@@ -100,10 +100,13 @@ impl Default for Limits {
             max_body: 256 * 1024,
             hook_burst: 20.0,
             hook_per_sec: 5.0,
+            // Twenty tries at once from one address, then one every ten seconds: a person who mistypes is never held
+            // up, and guessing a password costs days per address. Each try is a PBKDF2 hash, so the overall rate
+            // also bounds how much CPU a crowd of addresses can take from a small device (REQ-SEC-004).
             auth_fail_burst: 20.0,
-            auth_fail_per_sec: 1.0,
-            auth_fail_overall_burst: 100.0,
-            auth_fail_overall_per_sec: 5.0,
+            auth_fail_per_sec: 0.1,
+            auth_fail_overall_burst: 60.0,
+            auth_fail_overall_per_sec: 1.0,
             auth_fail_sources: 64,
             max_pending_replies: 64,
             reply_ttl_secs: 24 * 3600,

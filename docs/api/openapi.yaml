@@ -429,13 +429,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [now, status]
+                required: [now, status, hive]
                 properties:
                   now: { type: integer, description: "Unix seconds." }
                   status:
                     oneOf:
                       - $ref: "#/components/schemas/Status"
                       - type: "null"
+                  hive:
+                    type: boolean
+                    description: |
+                      Whether this speaker looks for other speakers. When false, `GET /api/hive/peers` answers 404,
+                      so the page does not ask.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -538,7 +543,9 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: An endpoint with that name exists.
+          description: >-
+            An endpoint with that name exists, or the device already keeps the most endpoints it allows (64,
+            REQ-INB-042); the message says which.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -667,7 +674,10 @@ paths:
     put:
       tags: [Schedule]
       summary: Replace an item
-      description: Same body as adding; the item keeps its id. If the new spec is invalid, the old item is kept.
+      description: |
+        Same body as adding; the item keeps its id. If the new spec is invalid, the old item is kept. For a
+        countdown (a timer, or a reminder after a delay) edited as the same kind, `seconds` may be left out: the
+        item then keeps the exact time it has left, so a change of label does not move it.
       operationId: editSchedule
       parameters:
         - $ref: "#/components/parameters/numericId"
@@ -1456,6 +1466,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -1494,6 +1509,11 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
           description: Memory is off, a duplicate, or full.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413":
+          description: The body is over the size limit, so the note is too long; the message says so.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1701,7 +1721,10 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Unavailable:
-      description: Not available now (the assistant is busy or not running, or the feature is off); the message says why.
+      description: >-
+        Not available now (the assistant is busy or not running, or the feature is off); the message says why. On the
+        routes that take bodies of 16 KiB or more (settings, tools, skills), also when two such bodies are already
+        being read and no turn came within 10 s (REQ-NFR-117); that answer carries `Retry-After`.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

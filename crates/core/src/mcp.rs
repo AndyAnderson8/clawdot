@@ -18,6 +18,7 @@
 //! Each request uses its own connection. That costs a little latency and keeps the client tiny, with no
 //! connection state to get wrong.
 
+use crate::leanjson::{Flag, List, Num, OrSkip, Str};
 use crate::llm::ToolSpec;
 use crate::session::{Risk, Tier, ToolHost};
 use crate::transport::{Connector, Endpoint};
@@ -25,6 +26,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::Method;
 use hyper::body::Bytes;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -37,6 +39,9 @@ pub use pin::{Pins, Review, ToolPin};
 pub const PROTOCOL_REVISION: &str = "2025-06-18";
 
 const MAX_RESPONSE: usize = 1024 * 1024;
+/// The longest schema text that is parsed at all: a schema whose compact form fits [`MAX_SCHEMA_BYTES`] fits this
+/// with room for indentation.
+const MAX_SCHEMA_TEXT: usize = 4 * MAX_SCHEMA_BYTES;
 const MAX_RESULT_TEXT: usize = 1_000;
 const MAX_DESCRIPTION: usize = 300;
 const MAX_SCHEMA_BYTES: usize = 8 * 1024;
@@ -263,9 +268,92 @@ fn sanitize(s: &str) -> String {
         .collect()
 }
 
-/// Pull the JSON-RPC message with id `want` out of a response body that is JSON or server-sent events.
-fn find_response(content_type: &str, body: &str, want: u64) -> Result<Value, String> {
-    let candidates: Vec<Value> = if content_type.contains("text/event-stream") {
+/// One JSON-RPC message as far as the client reads it: the id, the error's message, and the result as raw text
+/// (read into a typed struct by the caller), never a `Value` tree of the whole reply (REQ-NFR-116).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RpcMessage {
+    id: Num,
+    error: Option<OrSkip<RpcErrorBody>>,
+    #[serde(deserialize_with = "some_raw")]
+    result: Option<Box<RawValue>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RpcErrorBody {
+    message: Str,
+}
+
+/// What `initialize` answers, as far as it is read.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct InitResult {
+    #[serde(rename = "protocolVersion")]
+    protocol_version: Str,
+}
+
+/// What `tools/list` answers, as far as it is read.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ToolsListResult {
+    tools: List<OrSkip<ListedTool>>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ListedTool {
+    name: Str,
+    description: Str,
+    #[serde(rename = "inputSchema", deserialize_with = "some_raw")]
+    input_schema: Option<Box<RawValue>>,
+}
+
+/// What `tools/call` answers, as far as it is read.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct CallResult {
+    content: List<OrSkip<ContentPart>>,
+    #[serde(rename = "isError")]
+    is_error: Flag,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ContentPart {
+    #[serde(rename = "type")]
+    kind: Str,
+    text: Str,
+}
+
+/// A present field as its raw text, `null` included.
+fn some_raw<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(d).map(Some)
+}
+
+/// A reply body: one message or a batch (an array of them). Anything else holds no message.
+fn messages(text: &str) -> Result<Vec<RpcMessage>, serde_json::Error> {
+    if text.trim_start().starts_with('[') {
+        let batch: Vec<OrSkip<RpcMessage>> = serde_json::from_str(text)?;
+        Ok(batch.into_iter().filter_map(|m| m.0).collect())
+    } else {
+        let one: OrSkip<RpcMessage> = serde_json::from_str(text)?;
+        Ok(one.0.into_iter().collect())
+    }
+}
+
+/// Read a result into `T`, whose fields are all forgiving ([`crate::leanjson`]); a result that is not an object
+/// reads as `T::default()`.
+fn read_result<T: serde::de::DeserializeOwned + Default>(raw: &RawValue) -> T {
+    serde_json::from_str::<OrSkip<T>>(raw.get())
+        .ok()
+        .and_then(|o| o.0)
+        .unwrap_or_default()
+}
+
+/// Pull the result of the JSON-RPC message with id `want` out of a response body that is JSON or server-sent events.
+fn find_response(content_type: &str, body: &str, want: u64) -> Result<Box<RawValue>, String> {
+    let candidates: Vec<RpcMessage> = if content_type.contains("text/event-stream") {
         let mut out = Vec::new();
         let mut data = String::new();
         for line in body.lines().chain(std::iter::once("")) {
@@ -275,33 +363,31 @@ fn find_response(content_type: &str, body: &str, want: u64) -> Result<Value, Str
                 }
                 data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
             } else if line.is_empty() && !data.is_empty() {
-                if let Ok(v) = serde_json::from_str::<Value>(&data) {
-                    out.push(v);
+                if let Ok(found) = messages(&data) {
+                    out.extend(found);
                 }
                 data.clear();
             }
         }
         out
     } else {
-        vec![serde_json::from_str(body).map_err(|_| "the server's reply is not JSON".to_owned())?]
+        messages(body).map_err(|_| "the server's reply is not JSON".to_owned())?
     };
-    for v in candidates {
-        // A batch is allowed to be an array.
-        let items = match v {
-            Value::Array(a) => a,
-            other => vec![other],
-        };
-        for m in items {
-            if m["id"] == json!(want) {
-                if let Some(err) = m.get("error") {
-                    let msg = err["message"].as_str().unwrap_or("unknown error");
-                    return Err(format!("the server returned an error: {}", clip(msg, 200)));
-                }
-                return m
-                    .get("result")
-                    .cloned()
-                    .ok_or_else(|| "the reply has no result".to_owned());
+    for m in candidates {
+        if m.id.0 == Some(want) {
+            if let Some(err) = m.error {
+                let msg = err
+                    .0
+                    .map(|e| e.message.0.unwrap_or_default())
+                    .unwrap_or_default();
+                let msg = if msg.is_empty() {
+                    "unknown error"
+                } else {
+                    &msg
+                };
+                return Err(format!("the server returned an error: {}", clip(msg, 200)));
             }
+            return m.result.ok_or_else(|| "the reply has no result".to_owned());
         }
     }
     Err("the server sent no reply to the request".into())
@@ -547,7 +633,7 @@ impl McpClient {
         id: Option<u64>,
         method: &str,
         params: Value,
-    ) -> Result<Value, RpcError> {
+    ) -> Result<Box<RawValue>, RpcError> {
         let s = &self.servers[i];
         let request = rpc_request(s, id, method, params)?;
         let secs = s.def.timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
@@ -570,7 +656,9 @@ impl McpClient {
         }
         match id {
             Some(id) => find_response(&ctype, &body, id).map_err(RpcError::Other),
-            None => Ok(Value::Null),
+            None => {
+                RawValue::from_string("null".to_owned()).map_err(|e| RpcError::Other(e.to_string()))
+            }
         }
     }
 
@@ -625,7 +713,8 @@ impl McpClient {
                 }),
             )
             .await?;
-        let theirs = init["protocolVersion"].as_str().unwrap_or("");
+        let init: InitResult = read_result(&init);
+        let theirs = init.protocol_version.as_str();
         if theirs != PROTOCOL_REVISION {
             return Err(format!(
                 "it speaks MCP revision `{theirs}`; this core requires `{PROTOCOL_REVISION}`"
@@ -639,20 +728,25 @@ impl McpClient {
     async fn load(&self, i: usize) -> Result<Vec<McpTool>, String> {
         self.handshake(i).await?;
         let listed = self.rpc(i, Some(2), "tools/list", json!({})).await?;
+        let listed: ToolsListResult = read_result(&listed);
         let def = &self.servers[i].def;
         let mut out = Vec::new();
-        for t in listed["tools"].as_array().map_or(&[][..], Vec::as_slice) {
-            let Some(remote) = t["name"].as_str() else {
+        for t in listed.tools.items().iter().filter_map(|t| t.0.as_ref()) {
+            let Some(remote) = t.name.0.as_deref() else {
                 continue;
             };
             if !def.only.is_empty() && !def.only.iter().any(|o| o == remote) {
                 continue;
             }
             let exposed = format!("{}__{}", def.name, sanitize(remote));
-            let offered = t
-                .get("inputSchema")
-                .cloned()
-                .unwrap_or_else(|| json!({"type": "object"}));
+            // A schema is parsed only when its text is near the size allowed, so a huge one costs nothing.
+            let offered = match &t.input_schema {
+                None => json!({"type": "object"}),
+                Some(raw) if raw.get().len() <= MAX_SCHEMA_TEXT => {
+                    serde_json::from_str(raw.get()).unwrap_or(Value::Null)
+                }
+                Some(_) => continue,
+            };
             if exposed.len() > MAX_NAME
                 || offered.to_string().len() > MAX_SCHEMA_BYTES
                 || offered["type"] != "object"
@@ -661,13 +755,16 @@ impl McpClient {
                 continue;
             }
             // The fingerprint is of what the server said; the model is given the cleaned schema.
-            let pin = pin::fingerprint(t["description"].as_str().unwrap_or(""), &offered);
+            let pin = pin::fingerprint(t.description.as_str(), &offered);
             let schema = pin::clean_schema(&offered);
             out.push(McpTool {
                 server: i,
                 remote: remote.to_owned(),
                 exposed,
-                description: clip(t["description"].as_str().unwrap_or(remote), MAX_DESCRIPTION),
+                description: clip(
+                    t.description.0.as_deref().unwrap_or(remote),
+                    MAX_DESCRIPTION,
+                ),
                 schema,
                 risk: def.risk_of(remote),
                 pin,
@@ -953,20 +1050,20 @@ impl McpClient {
             self.handshake(t.server).await?;
             result = self.rpc(t.server, Some(3), "tools/call", params).await;
         }
-        let result = result?;
+        let result: CallResult = read_result(&result?);
         let mut text = String::new();
-        for part in result["content"].as_array().map_or(&[][..], Vec::as_slice) {
+        for part in result.content.items().iter().filter_map(|p| p.0.as_ref()) {
             if !text.is_empty() {
                 text.push('\n');
             }
-            match part["type"].as_str() {
-                Some("text") => text.push_str(part["text"].as_str().unwrap_or("")),
+            match part.kind.0.as_deref() {
+                Some("text") => text.push_str(part.text.as_str()),
                 Some(other) => text.push_str(&format!("[{other} content omitted]")),
                 None => {}
             }
         }
         let text = clip(text.trim(), MAX_RESULT_TEXT);
-        if result["isError"] == json!(true) {
+        if result.is_error.0 {
             return Err(if text.is_empty() {
                 "the tool reported an error".into()
             } else {

@@ -35,6 +35,11 @@ export function whenLine(i: ScheduleItem, now: number): string {
   return whenText(i.fire_at, now, z);
 }
 
+/** What an edited countdown's length looks like in the form, to tell whether it was changed. */
+function lenKey(amount: string, unit: string, when: string): string {
+  return [amount, unit, when].join(" ");
+}
+
 function KindPage(props: { kind: ScheduleKind }): JSX.Element {
   const [data, setData] = useState<ScheduleList | null>(null);
   const [unavailable, setUnavailable] = useState("");
@@ -49,6 +54,8 @@ function KindPage(props: { kind: ScheduleKind }): JSX.Element {
   const [time2, setTime2] = useState("09:00");
   const [when, setWhen] = useState<"delay" | "time">("time");
   const [open, setOpen] = useState(false);
+  // The length an edited countdown started with, as the form shows it; "" when not editing one.
+  const [startLen, setStartLen] = useState("");
   const [busy, run] = useBusy();
 
   const next = useSeq();
@@ -76,11 +83,13 @@ function KindPage(props: { kind: ScheduleKind }): JSX.Element {
     setDate(today());
     setTime2("09:00");
     setWhen("time");
+    setStartLen("");
   };
 
   const submit = async (ev: Event) => {
     ev.preventDefault();
-    const body = reminderBody({ kind, label, amount, unit, time, days, date, time2, when });
+    const keepTime = !!editing && startLen !== "" && startLen === lenKey(amount, unit, when);
+    const body = reminderBody({ kind, label, amount, unit, time, days, date, time2, when, keepTime });
     if (typeof body === "string") {
       say(body, true);
       return;
@@ -101,16 +110,17 @@ function KindPage(props: { kind: ScheduleKind }): JSX.Element {
   const startEdit = (i: ScheduleItem) => {
     setEditing(i.id);
     setLabel(i.label);
-    if (i.kind === "timer") {
-      setAmount(String(Math.max(1, Math.ceil(i.seconds_left / 60))));
+    setStartLen("");
+    if (i.kind === "timer" || i.countdown) {
+      // Shown in whole minutes. Left as it is, the device keeps the exact time left.
+      const mins = String(Math.max(1, Math.ceil(i.seconds_left / 60)));
+      setAmount(mins);
       setUnit("60");
+      setWhen("delay");
+      setStartLen(lenKey(mins, "60", "delay"));
     } else if (i.kind === "alarm") {
       setTime(i.repeat ? hhmm(i.repeat.hour, i.repeat.minute) : parts(i.fire_at, zone()).time);
       setDays(i.repeat ? i.repeat.days : []);
-    } else if (i.countdown) {
-      setWhen("delay");
-      setAmount(String(Math.max(1, Math.ceil(i.seconds_left / 60))));
-      setUnit("60");
     } else {
       setWhen("time");
       const q = parts(i.fire_at, zone());

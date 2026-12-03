@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 fn endpoint_error(e: &EndpointError) -> Resp {
     let status = match e {
-        EndpointError::Exists => StatusCode::CONFLICT,
+        EndpointError::Exists | EndpointError::Full => StatusCode::CONFLICT,
         EndpointError::NotFound => StatusCode::NOT_FOUND,
         EndpointError::InvalidName | EndpointError::InvalidSpokenName => StatusCode::BAD_REQUEST,
         EndpointError::NoRandomness => StatusCode::INTERNAL_SERVER_ERROR,

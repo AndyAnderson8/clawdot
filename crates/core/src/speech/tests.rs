@@ -333,26 +333,28 @@ async fn a_preview_voice_applies_to_one_call_and_never_to_an_overlapping_line() 
 #[test]
 fn lists_of_names_are_read_in_every_common_shape() {
     use serde_json::json;
-    assert_eq!(names_in(&json!(["b", "a", "a"])), ["a", "b"]);
+    let names = |v: serde_json::Value| names_in(v.to_string().as_bytes()).unwrap();
+    assert_eq!(names(json!(["b", "a", "a"])), ["a", "b"]);
     assert_eq!(
-        names_in(&json!({"voices": [{"id": "x"}, {"name": "y"}, {"voice_id": "z"}]})),
+        names(json!({"voices": [{"id": "x"}, {"name": "y"}, {"voice_id": "z"}]})),
         ["x", "y", "z"]
     );
     assert_eq!(
-        names_in(&json!({"data": [{"id": "gpt-a"}, {"id": "gpt-b"}], "object": "list"})),
+        names(json!({"data": [{"id": "gpt-a"}, {"id": "gpt-b"}], "object": "list"})),
         ["gpt-a", "gpt-b"]
     );
-    assert_eq!(names_in(&json!({"models": ["m"]})), ["m"]);
-    assert!(names_in(&json!({"error": "no"})).is_empty());
+    assert_eq!(names(json!({"models": ["m"]})), ["m"]);
+    assert!(names(json!({"error": "no"})).is_empty());
     assert!(
-        names_in(&json!([1, 2, {"other": "x"}, ""])).is_empty(),
+        names(json!([1, 2, {"other": "x"}, ""])).is_empty(),
         "only names are taken"
     );
     let long = "x".repeat(129);
     assert!(
-        names_in(&json!([long])).is_empty(),
+        names(json!([long])).is_empty(),
         "a name that is too long is dropped"
     );
+    assert!(names_in(b"not json").is_none());
 }
 
 // REQ-CFG-081

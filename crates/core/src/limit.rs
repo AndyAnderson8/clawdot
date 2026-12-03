@@ -177,7 +177,7 @@ impl Tank {
 
 /// The key a source is counted under: an IPv4 address as it is, an IPv6 address by its /64 prefix (one subscriber
 /// usually holds a whole /64, so counting each address would hand them 2^64 budgets).
-fn source_key(ip: IpAddr) -> IpAddr {
+pub(crate) fn source_key(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => {
             let s = v6.segments();

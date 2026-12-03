@@ -1324,7 +1324,7 @@ async fn model_and_voice_lists_need_the_administrator_and_explain_what_is_missin
     );
 }
 
-// REQ-HIV-002. The hive state is process-wide, so this is the only test that starts it.
+// REQ-HIV-002, REQ-CFG-088. The hive state is process-wide, so this is the only test that starts it.
 #[tokio::test]
 async fn hive_peers_is_administrator_only_and_holds_no_secret() {
     let p = start(true).await;
@@ -1336,6 +1336,11 @@ async fn hive_peers_is_administrator_only_and_holds_no_secret() {
     assert_eq!(
         call(&p, "GET", "/api/hive/peers", &session, "").await.0,
         404
+    );
+    // REQ-CFG-088: the status says so, so the page need not ask.
+    assert_eq!(
+        call(&p, "GET", "/api/status", &session, "").await.1["hive"],
+        false
     );
     #[cfg(feature = "hive")]
     {
@@ -1353,6 +1358,10 @@ async fn hive_peers_is_administrator_only_and_holds_no_secret() {
         let (s, v) = call(&p, "GET", "/api/hive/peers", &session, "").await;
         assert_eq!(s, 200, "{v}");
         assert_eq!(v["self"]["name"], "Test Dot");
+        assert_eq!(
+            call(&p, "GET", "/api/status", &session, "").await.1["hive"],
+            true
+        );
         assert_eq!(v["self"]["id"].as_str().unwrap().len(), 64);
         assert_eq!(v["self"]["port"], 3335);
         assert_eq!(v["discovery"], "off");
@@ -1599,4 +1608,168 @@ async fn model_list_status_follows_the_kind_of_failure() {
         let r = fetch_models(&format!("http://127.0.0.1:{port}/v1"), "k").await;
         assert_eq!(r.status().as_u16(), want, "{status}");
     }
+}
+
+// REQ-INB-042: a device keeps at most MAX_ENDPOINTS webhooks; one more is refused with a plain 409, and removing one
+// makes room again.
+#[tokio::test]
+async fn webhooks_beyond_the_limit_are_refused_with_a_plain_message() {
+    use crate::inbox::endpoint::MAX_ENDPOINTS;
+    let p = start(false).await;
+    assert_eq!(
+        call(&p, "POST", "/api/setup", "", r#"{"mode":"open"}"#)
+            .await
+            .0,
+        200
+    );
+    for i in 0..MAX_ENDPOINTS {
+        let body = format!(r#"{{"name":"ep{i}","adapter":"generic"}}"#);
+        assert_eq!(
+            call(&p, "POST", "/api/endpoints", "", &body).await.0,
+            201,
+            "{i}"
+        );
+    }
+    let one_more = r#"{"name":"one-more","adapter":"generic"}"#;
+    let (s, v) = call(&p, "POST", "/api/endpoints", "", one_more).await;
+    assert_eq!(s, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("remove one"), "{v}");
+    assert_eq!(
+        call(&p, "DELETE", "/api/endpoints/ep0", "", "").await.0,
+        200
+    );
+    assert_eq!(
+        call(&p, "POST", "/api/endpoints", "", one_more).await.0,
+        201
+    );
+}
+
+// REQ-CFG-061: a note body over the size limit is a note that is too long, and the answer says so.
+#[tokio::test]
+async fn a_note_over_the_size_limit_is_refused_as_too_long() {
+    use crate::notes::NoteStore;
+    let p = start(false).await;
+    assert_eq!(
+        call(&p, "POST", "/api/setup", "", r#"{"mode":"open"}"#)
+            .await
+            .0,
+        200
+    );
+    p.core
+        .set_notes(Arc::new(NoteStore::in_memory(crate::lang::DEFAULT, true)));
+    let long = format!(r#"{{"text":"{}"}}"#, "x".repeat(5000));
+    for (method, path) in [("POST", "/api/notes"), ("PUT", "/api/notes/1")] {
+        let (s, v) = call(&p, method, path, "", &long).await;
+        assert_eq!(s, 413, "{method} {v}");
+        assert!(v["error"].as_str().unwrap().contains("too long"), "{v}");
+    }
+    let (s, v) = call(&p, "POST", "/api/notes", "", r#"{"words":"x"}"#).await;
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().contains("expected"), "{v}");
+}
+
+// REQ-NFR-116: large bodies are read typed, so the wrong shape is refused at once with the route's own words, and the
+// right shape still works.
+#[tokio::test]
+async fn large_bodies_of_the_wrong_shape_are_refused_cheaply() {
+    let p = start(true).await;
+    assert_eq!(
+        call(&p, "POST", "/api/setup", "", r#"{"mode":"open"}"#)
+            .await
+            .0,
+        200
+    );
+    let junk = format!(r#"{{"x":[{}]}}"#, vec![r#"{"a":0}"#; 1500].join(","));
+    let (s, v) = call(&p, "PUT", "/api/settings", "", &junk).await;
+    assert_eq!(s, 400);
+    assert!(v["error"].as_str().unwrap().contains("JSON object"), "{v}");
+    let (s, v) = call(&p, "PUT", "/api/settings", "", r#"{"zone":["UTC"]}"#).await;
+    assert_eq!(s, 400, "{v}");
+    let (s, v) = call(
+        &p,
+        "PUT",
+        "/api/settings",
+        "",
+        r#"{"device_name":"Kitchen"}"#,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = call(&p, "POST", "/api/skills", "", &junk).await;
+    assert_eq!(
+        (s, v["error"].as_str().unwrap()),
+        (400, super::bodies::BAD_SKILL)
+    );
+    let (s, v) = call(&p, "POST", "/api/skills/import", "", &junk).await;
+    assert_eq!(s, 400);
+    assert!(
+        v["error"].as_str().unwrap().contains("not a skills file"),
+        "{v}"
+    );
+    let (s, v) = call(&p, "POST", "/api/tools", "", &junk).await;
+    assert_eq!(s, 400);
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("not described correctly"),
+        "{v}"
+    );
+    let tea = r#"{"name":"Tea","instructions":"Brew for four minutes."}"#;
+    let (s, v) = call(&p, "POST", "/api/skills", "", tea).await;
+    assert_eq!(s, 200, "{v}");
+    let edit = r#"{"name":"Tea","skill":{"name":"Tea","instructions":"Brew for five minutes."}}"#;
+    let (s, v) = call(&p, "POST", "/api/skills/edit", "", edit).await;
+    assert_eq!(
+        (s, v["skills"][0]["instructions"].as_str()),
+        (200, Some("Brew for five minutes."))
+    );
+    let (s, _) = call(
+        &p,
+        "POST",
+        "/api/skills/enabled",
+        "",
+        r#"{"name":"Tea","enabled":"on"}"#,
+    )
+    .await;
+    assert_eq!(s, 400);
+    let folder = r#"{"format":"skill-folder","files":[{"path":"nap/SKILL.md","text":"---\nname: Nap\ndescription: A short rest.\n---\nSet a timer for twenty minutes."}]}"#;
+    let (s, v) = call(&p, "POST", "/api/skills/import", "", folder).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        v["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["name"] == "Nap"),
+        "{v}"
+    );
+}
+
+// REQ-NFR-117: while every turn for a large body is taken, another such request waits, and is refused as busy (503
+// with Retry-After) if no turn comes in time.
+#[tokio::test(flavor = "current_thread")]
+async fn a_large_body_waits_for_its_turn_and_is_refused_when_none_comes() {
+    use super::common::{MAX_LARGE_BODIES, wait_turn};
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_LARGE_BODIES);
+    let mut held = Vec::new();
+    for _ in 0..MAX_LARGE_BODIES {
+        held.push(wait_turn(&TURNS, Duration::from_millis(100)).await.unwrap());
+    }
+    let refused = wait_turn(&TURNS, Duration::from_millis(100))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.status(), 503);
+    assert!(refused.headers().contains_key("retry-after"));
+    let waiting = tokio::spawn(async {
+        wait_turn(&TURNS, Duration::from_millis(100))
+            .await
+            .map(drop)
+            .is_ok()
+    });
+    tokio::task::yield_now().await;
+    held.pop();
+    assert!(
+        waiting.await.unwrap(),
+        "a turn handed back is taken by the one waiting"
+    );
 }
