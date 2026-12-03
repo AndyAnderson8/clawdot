@@ -44,6 +44,22 @@ test("timer body is seconds, trimmed label", () => {
   });
 });
 
+test("an edit that leaves the length alone sends no length, so the time left is kept (REQ-CFG-027)", () => {
+  assert.deepEqual(reminderBody({ ...base, keepTime: true }), { kind: "timer", label: "tea" });
+  assert.deepEqual(reminderBody({ ...base, kind: "reminder", when: "delay", keepTime: true }), {
+    kind: "reminder",
+    label: "tea",
+  });
+  // Only a countdown has a length to keep.
+  assert.deepEqual(reminderBody({ ...base, kind: "alarm", keepTime: true }), {
+    kind: "alarm",
+    label: "tea",
+    hour: 7,
+    minute: 0,
+    days: [],
+  });
+});
+
 test("alarm body has hour, minute, and the chosen days", () => {
   assert.deepEqual(reminderBody({ ...base, kind: "alarm", time: "06:30", days: [0, 2] }), {
     kind: "alarm",

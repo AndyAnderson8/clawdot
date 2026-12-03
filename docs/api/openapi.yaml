@@ -429,13 +429,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [now, status]
+                required: [now, status, hive]
                 properties:
                   now: { type: integer, description: "Unix seconds." }
                   status:
                     oneOf:
                       - $ref: "#/components/schemas/Status"
                       - type: "null"
+                  hive:
+                    type: boolean
+                    description: |
+                      Whether this speaker looks for other speakers. When false, `GET /api/hive/peers` answers 404,
+                      so the page does not ask.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -667,7 +672,10 @@ paths:
     put:
       tags: [Schedule]
       summary: Replace an item
-      description: Same body as adding; the item keeps its id. If the new spec is invalid, the old item is kept.
+      description: |
+        Same body as adding; the item keeps its id. If the new spec is invalid, the old item is kept. For a
+        countdown (a timer, or a reminder after a delay) edited as the same kind, `seconds` may be left out: the
+        item then keeps the exact time it has left, so a change of label does not move it.
       operationId: editSchedule
       parameters:
         - $ref: "#/components/parameters/numericId"

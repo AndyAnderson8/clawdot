@@ -1,6 +1,6 @@
 // What the page knows, and the actions that change it. One small store; components subscribe with useApp().
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, ApiError, failText, hasToken, keep } from "./api.ts";
+import { api, ApiError, failText, hasToken, keep, staleRefusal, TIMED_OUT, UNREACHABLE } from "./api.ts";
 import type { AuthState, Extensions, Overview, Settings, Status } from "./types.ts";
 
 export type View = "" | "setup" | "login" | "app";
@@ -27,6 +27,15 @@ export interface AppState {
   /** Bumped to make every open tab fetch its own data again. */
   tick: number;
   toast: { text: string; bad: boolean };
+  /**
+   * The session ended while the portal was open (the device restarted, or a ninth sign-in pushed this one out). The
+   * sign-in box shows over the page, which stays as it was, and nothing is fetched until it is done (REQ-CFG-086).
+   */
+  relogin: boolean;
+  /** The device did not answer when the page opened; it is asked again by itself (REQ-CFG-087). */
+  waiting: boolean;
+  /** Whether the device looks for other speakers; null until it has said (REQ-CFG-088). */
+  hive: boolean | null;
 }
 
 let state: AppState = {
@@ -46,6 +55,9 @@ let state: AppState = {
   fresh: {},
   tick: 0,
   toast: { text: "", bad: false },
+  relogin: false,
+  waiting: false,
+  hive: null,
 };
 const subscribers = new Set<() => void>();
 
@@ -160,10 +172,21 @@ export function say(text: string, bad = false): void {
   if (text && !bad) toastTimer = window.setTimeout(() => set({ toast: { text: "", bad: false } }), 5000);
 }
 
-/** Show a failed call. A 401 sends the person back to sign in. */
+/**
+ * Show a failed call. A 401 asks the person to sign in again: over the open portal, which keeps what was typed and
+ * any open dialog (REQ-CFG-086), or on the sign-in page before the portal has opened.
+ */
 export function fail(x: unknown): void {
   const f = failText(x);
   if (f.signIn) {
+    // Sent before a new sign-in: the session the page holds now is fine.
+    if (staleRefusal(x)) return;
+    if (state.view === "app") {
+      keep("");
+      // Webhook tokens made in the old session are shown only to it.
+      set({ relogin: true, fresh: {} });
+      return;
+    }
     keep("");
     signedOut();
     void start();
@@ -171,18 +194,25 @@ export function fail(x: unknown): void {
   say(f.text, true);
 }
 
+/** Whether the toast says the device did not answer, which an answer makes untrue (REQ-CFG-087). */
+function sayingUnreachable(): boolean {
+  return state.toast.bad && (state.toast.text === UNREACHABLE || state.toast.text === TIMED_OUT);
+}
+
 // ----- loading -----
 
 export async function loadCore(): Promise<void> {
-  const st = await api<{ status: Status }>("GET", "/api/status");
+  const st = await api<{ status: Status; hive?: boolean }>("GET", "/api/status");
   const ov = await api<Overview>("GET", "/api/overview");
-  set({ status: st.status, overview: ov });
+  set({ status: st.status, overview: ov, hive: typeof st.hive === "boolean" ? st.hive : null });
 }
 
 /** Refresh the shared data, then tell the open tab to refresh its own. */
 export async function load(): Promise<void> {
+  if (state.relogin) return;
   try {
     await loadCore();
+    if (sayingUnreachable()) say("");
     set({ tick: state.tick + 1 });
   } catch (x) {
     fail(x);
@@ -239,15 +269,51 @@ export async function refreshWindow(): Promise<void> {
   }
 }
 
+/** How long to wait before asking an unreachable device again, after `n` tries: 2, 4, 8, then 15 seconds. */
+export function retryDelay(n: number): number {
+  return Math.min(15000, 2000 * 2 ** Math.max(0, n));
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retries = 0;
+
+/** The device did not answer when the page opened: say so and ask again later, while the page is in view. */
+function waitForDevice(): void {
+  set({ waiting: true });
+  if (sayingUnreachable()) say("");
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(askAgain, retryDelay(retries++));
+}
+
+function askAgain(): void {
+  if (typeof document !== "undefined" && document.hidden) {
+    // Asked again when the page is looked at; the same function is added once however often this runs.
+    document.addEventListener("visibilitychange", askAgain, { once: true });
+    return;
+  }
+  void start();
+}
+
+/** The Retry button: ask now, and start the waits again from the shortest. */
+export function retryNow(): Promise<void> {
+  retries = 0;
+  return start();
+}
+
 /** Decide what to show: setup, sign-in, or the portal. */
 export async function start(): Promise<void> {
+  clearTimeout(retryTimer);
   let st: AuthState;
   try {
     st = await api<AuthState>("GET", "/api/auth");
   } catch (x) {
-    say(failText(x).text, true);
+    // Opened while the device is off or restarting: wait for it (REQ-CFG-087).
+    if (state.view === "") waitForDevice();
+    else say(failText(x).text, true);
     return;
   }
+  retries = 0;
+  if (state.waiting) set({ waiting: false });
   set({
     mode: st.mode,
     version: st.version,
@@ -269,6 +335,7 @@ export async function start(): Promise<void> {
     const settings = await api<Settings>("GET", "/api/settings");
     set({ settings, settingsRev: state.settingsRev + 1 });
     await loadCore();
+    if (sayingUnreachable()) say("");
     set({ view: "app" });
   } catch (x) {
     if (x instanceof ApiError && x.status === 401) {
@@ -276,7 +343,8 @@ export async function start(): Promise<void> {
       signedOut();
       set({ view: "login" });
       say("Please sign in.", true);
-    } else fail(x);
+    } else if (state.view === "") waitForDevice();
+    else fail(x);
   }
 }
 
@@ -293,5 +361,16 @@ export function adopt(next: Settings, remount = false): Settings {
 
 /** Forget everything the last session held (webhook tokens, settings, listings), so the next sign-in starts clean. */
 export function signedOut(): void {
-  set({ fresh: {}, settings: null, ext: null, overview: null, status: null });
+  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, relogin: false, hive: null });
+}
+
+/**
+ * Signed in again over the open portal: close the sign-in box, and fetch what is shown again. Settings are not fetched
+ * again, so the forms keep what was typed and not yet saved (REQ-CFG-086).
+ */
+export async function resumed(token: string): Promise<void> {
+  keep(token);
+  set({ relogin: false });
+  say("");
+  await load();
 }

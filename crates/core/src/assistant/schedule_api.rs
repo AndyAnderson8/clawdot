@@ -103,6 +103,25 @@ fn item_json(i: &Item, clock: &dyn Clock) -> Value {
     })
 }
 
+/// An edit of a countdown (a timer, or a reminder after a delay) that leaves out `seconds` keeps the time the item
+/// has left to the second, so changing only the label does not move it (REQ-CFG-027). A body that gives `seconds`,
+/// or a date and a time, or another kind, is used as it is.
+fn keep_time_left(mut v: Value, old: &Item, clock: &dyn Clock) -> Value {
+    let same_kind = match old.kind {
+        Kind::Timer => v["kind"] == "timer",
+        Kind::Reminder => v["kind"] == "reminder",
+        Kind::Alarm => false,
+    };
+    let unset = |k: &str| v.get(k).is_none_or(Value::is_null);
+    if old.is_countdown() && same_kind && unset("seconds") && unset("date") && unset("time") {
+        if let Some(o) = v.as_object_mut() {
+            // A countdown due this very second still needs one: the scheduler takes 1 second at the least.
+            o.insert("seconds".into(), json!(old.secs_left(clock).max(1)));
+        }
+    }
+    v
+}
+
 impl Assistant {
     /// Carry out a portal request against the scheduler and return the whole list afterwards.
     ///
@@ -114,6 +133,7 @@ impl Assistant {
             SchedOp::Add(v) => Some(self.add_item(&v)?),
             SchedOp::Edit(id, v) => {
                 let old = self.sched.cancel(id).map_err(|e| sched_fail(&e))?;
+                let v = keep_time_left(v, &old, &*self.clock);
                 match self.add_item(&v) {
                     Ok(new) => {
                         self.sched.renumber(new, id);
@@ -338,6 +358,84 @@ mod tests {
         assert!(matches!(
             a.admin_sched(SchedOp::Edit(99, json!({"kind":"timer","seconds":5}))),
             Err(Fail::NotFound(_))
+        ));
+    }
+
+    /// A clock a test can move on.
+    struct Moving(Arc<std::sync::atomic::AtomicI64>);
+    impl Clock for Moving {
+        fn monotonic_secs(&self) -> i64 {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn now(&self) -> Ts {
+            self.0.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    // REQ-CFG-027: an edit that leaves out a countdown's `seconds` (only the label changed) keeps its time to the
+    // second; one that gives `seconds` sets it again.
+    #[test]
+    fn an_edit_without_seconds_keeps_a_countdowns_time_left() {
+        let t = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
+        let mut a = Assistant::new(
+            crate::lang::DEFAULT,
+            Arc::new(Moving(t.clone())),
+            Box::new(FixedOffset(-6 * 3600)),
+            Scheduler::new(4),
+            None,
+            None,
+        );
+        let timer = a
+            .admin_sched(SchedOp::Add(
+                json!({"kind":"timer","seconds":600,"label":"tea"}),
+            ))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let rem = a
+            .admin_sched(SchedOp::Add(
+                json!({"kind":"reminder","seconds":900,"label":"stretch"}),
+            ))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        t.fetch_add(97, std::sync::atomic::Ordering::SeqCst);
+        a.admin_sched(SchedOp::Edit(
+            timer,
+            json!({"kind":"timer","label":"green tea"}),
+        ))
+        .unwrap();
+        let r = a
+            .admin_sched(SchedOp::Edit(
+                rem,
+                json!({"kind":"reminder","label":"stand up","seconds":null}),
+            ))
+            .unwrap();
+        let find = |r: &Value, id: u64| {
+            r["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find(&r, timer)["label"], "green tea");
+        assert_eq!(find(&r, timer)["seconds_left"], 503);
+        assert_eq!(find(&r, rem)["label"], "stand up");
+        assert_eq!(find(&r, rem)["seconds_left"], 803);
+        // Giving the length sets it again.
+        let r = a
+            .admin_sched(SchedOp::Edit(
+                timer,
+                json!({"kind":"timer","label":"x","seconds":60}),
+            ))
+            .unwrap();
+        assert_eq!(find(&r, timer)["seconds_left"], 60);
+        // A timer without a length is still refused when it is added.
+        assert!(matches!(
+            a.admin_sched(SchedOp::Add(json!({"kind":"timer","label":"y"}))),
+            Err(Fail::Invalid(_))
         ));
     }
 

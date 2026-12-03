@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import { api, ApiError } from "../api.ts";
-import { fail, usePolled } from "../store.ts";
+import { fail, get, usePolled } from "../store.ts";
 import { peerLink } from "../forms.ts";
 import { span } from "../time.ts";
 
@@ -23,6 +23,11 @@ export function Speakers(): JSX.Element {
   const [data, setData] = useState<Peers | null>(null);
   const [off, setOff] = useState(false);
   usePolled(async () => {
+    // The device says whether it looks for other speakers; when it does not, asking would only be refused (REQ-CFG-088).
+    if (get().hive === false) {
+      setOff(true);
+      return;
+    }
     try {
       setData(await api<Peers>("GET", "/api/hive/peers"));
       setOff(false);

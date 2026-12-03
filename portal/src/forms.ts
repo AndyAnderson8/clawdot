@@ -12,6 +12,11 @@ export interface ReminderForm {
   time2: string;
   /** A reminder is after a delay or at a time. */
   when: "delay" | "time";
+  /**
+   * An edit of a countdown whose length was not touched: the length is left out, so the device keeps the time it has
+   * left to the second, not the whole minutes the form shows (REQ-CFG-027).
+   */
+  keepTime?: boolean;
 }
 
 export interface ReminderBody {
@@ -29,6 +34,7 @@ export interface ReminderBody {
 export function reminderBody(f: ReminderForm): ReminderBody | string {
   const body: ReminderBody = { kind: f.kind, label: f.label.trim() };
   if (f.kind === "timer" || (f.kind === "reminder" && f.when === "delay")) {
+    if (f.keepTime) return body;
     body.seconds = Math.round(Number(f.amount) * Number(f.unit));
     if (f.kind === "reminder" && !(body.seconds >= 1)) return "Enter how long to wait before the reminder.";
   } else if (f.kind === "alarm") {

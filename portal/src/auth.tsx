@@ -1,12 +1,12 @@
 // The first-run setup and the sign-in page. They share one look: a dark panel in the colour of the app's rail, with the
 // speaker's light ring drawn large, and an open, roomy form beside it.
 import type { ComponentChildren, JSX } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { api, failText, keep } from "./api.ts";
 import { Logo, Wordmark } from "./brand.tsx";
 import { Forgot } from "./forgot.tsx";
 import { useBusy } from "./parts.tsx";
-import { attempt, say, start, useApp } from "./store.ts";
+import { attempt, get, resumed, retryNow, say, start, useApp } from "./store.ts";
 
 const LEDS = 12;
 
@@ -207,15 +207,7 @@ export function Login(): JSX.Element {
         say("");
         await start();
       } catch (x) {
-        const status = (x as { status?: number }).status;
-        say(
-          status === 401
-            ? "That password was not accepted. Check it and try again."
-            : status === 429
-              ? "Too many attempts. Wait a few seconds and try again."
-              : failText(x).text,
-          true,
-        );
+        say(loginError(x), true);
       }
     });
   };
@@ -230,6 +222,94 @@ export function Login(): JSX.Element {
         </button>
       </form>
       <Forgot />
+    </section>
+  );
+}
+
+/** What to say when a sign-in is refused. */
+function loginError(x: unknown): string {
+  const status = (x as { status?: number }).status;
+  return status === 401
+    ? "That password was not accepted. Check it and try again."
+    : status === 429
+      ? "Too many attempts. Wait a few seconds and try again."
+      : failText(x).text;
+}
+
+/**
+ * The session ended while the portal was open (REQ-CFG-086). This box opens over the page, which stays as it was: an
+ * open dialog and what was typed in it are kept. It cannot be closed except by signing in; then the page goes on.
+ */
+export function SignInAgain(): JSX.Element {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, run] = useBusy();
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !el.open) {
+      if (typeof el.showModal === "function") el.showModal();
+      else el.setAttribute("open", "");
+    }
+  }, []);
+  const submit = async (ev: Event) => {
+    ev.preventDefault();
+    await run(async () => {
+      try {
+        const r = await api<{ token: string }>("POST", "/api/login", { password: pw });
+        setPw("");
+        await resumed(r.token);
+      } catch (x) {
+        setErr(loginError(x));
+      }
+    });
+  };
+  return (
+    <dialog
+      ref={ref}
+      id="relogin"
+      class="dlg"
+      aria-labelledby="relogin-title"
+      onCancel={(e) => e.preventDefault()}
+      onClose={() => {
+        // A browser may close it on a second Escape; the page still needs a sign-in.
+        if (get().relogin) ref.current?.showModal();
+      }}
+    >
+      <div class="dlgbox">
+        <header class="dlghead">
+          <h3 id="relogin-title">Sign in again</h3>
+        </header>
+        <p id="reloginlead">Your session ended. The speaker may have restarted. What you typed is still here.</p>
+        <form id="reloginform" class="stack" onSubmit={submit}>
+          <PasswordField id="rpw" label="Password" autoComplete="current-password" value={pw} onInput={setPw} />
+          <p class="errtext" role="alert" id="reloginerr">
+            {err}
+          </p>
+          <p class="mut">If a save did not go through, save it again after you sign in.</p>
+          <div class="dlgfoot">
+            <button disabled={busy}>Sign in</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+  );
+}
+
+/** The page opened while the device did not answer. It asks again by itself; Retry asks now (REQ-CFG-087). */
+export function Waiting(): JSX.Element {
+  const [busy, run] = useBusy();
+  return (
+    <section id="waiting" class="card" aria-live="polite">
+      <h2>Waiting for the device</h2>
+      <p class="mut">
+        It does not answer yet. It may be starting or off the network. This page keeps trying by itself.
+      </p>
+      <div class="row">
+        <button id="retry" type="button" disabled={busy} onClick={() => void run(retryNow)}>
+          {busy ? "Trying" : "Retry"}
+        </button>
+      </div>
     </section>
   );
 }
