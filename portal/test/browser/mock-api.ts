@@ -320,7 +320,6 @@ export const MOCK_ROUTES: readonly { method: string; path: string }[] = [
   { method: "DELETE", path: "/api/speech/key" },
   { method: "PUT", path: "/api/realtime/key" },
   { method: "DELETE", path: "/api/realtime/key" },
-  { method: "GET", path: "/api/hive/peers" },
   { method: "GET", path: "/api/voices" },
   { method: "GET", path: "/api/update" },
   { method: "POST", path: "/api/update/check" },
@@ -516,8 +515,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
             quiet_hours: { active: false },
             ...(st["statusExtra"] as Json | undefined),
           },
-          // Like the device: whether it looks for other speakers (REQ-CFG-088).
-          hive: !!st["hive"],
         });
       if (m === "GET" && path === "/api/overview")
         return send(200, { now: now(), endpoints: st["endpoints"], events: st["events"] });
@@ -575,14 +572,6 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
           st[slot] = "";
           return send(200, { hint: null });
         }
-      }
-      if (m === "GET" && path === "/api/hive/peers") {
-        if (!st["hive"]) return err(404, "not found");
-        return send(200, {
-          discovery: "native",
-          self: { id: "5e56829b0991be4b6be71bba3f639cac", name: "Kitchen Dot", port: 3335 },
-          peers: st["hive"],
-        });
       }
       if (m === "DELETE" && path === "/api/llm/key") {
         st["keyHint"] = "";

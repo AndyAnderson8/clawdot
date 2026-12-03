@@ -439,6 +439,10 @@ pub struct Config {
     /// MCP servers whose tools the model may call (Streamable HTTP; see `docs/architecture/mcp.md`).
     #[serde(default)]
     pub mcp: Vec<crate::mcp::ServerDef>,
+    /// Retired: the hive (finding other speakers on the network) was removed. Still accepted, whatever it holds, so
+    /// an older file loads, and ignored.
+    #[serde(default)]
+    pub hive: Option<serde_json::Value>,
 }
 
 impl Config {

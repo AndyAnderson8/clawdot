@@ -265,8 +265,6 @@ pub struct Core {
     speech_origin: std::sync::OnceLock<crate::speech::SpeechOrigin>,
     /// Saves of the core's own three files that could not be made inline or encoded.
     save_errors: AtomicU64,
-    #[cfg(feature = "hive")]
-    hive: std::sync::OnceLock<crate::hive::Hive>,
     #[cfg(feature = "tls")]
     updater: std::sync::OnceLock<Arc<crate::update::Updater>>,
 }
@@ -406,24 +404,9 @@ impl Core {
             speech_handles: crate::speechio::SpeechHandles::default(),
             speech_origin: std::sync::OnceLock::new(),
             save_errors: AtomicU64::new(0),
-            #[cfg(feature = "hive")]
-            hive: std::sync::OnceLock::new(),
             #[cfg(feature = "tls")]
             updater: std::sync::OnceLock::new(),
         }
-    }
-
-    /// Keep the started hive for the life of this core (set once; a later call is ignored).
-    #[cfg(feature = "hive")]
-    pub fn set_hive(&self, hive: crate::hive::Hive) {
-        let _ = self.hive.set(hive);
-    }
-
-    /// The hive, when it was started.
-    #[cfg(feature = "hive")]
-    #[must_use]
-    pub fn hive(&self) -> Option<&crate::hive::Hive> {
-        self.hive.get()
     }
 
     /// Keep the running updater for the life of this core (set once; a later call is ignored).

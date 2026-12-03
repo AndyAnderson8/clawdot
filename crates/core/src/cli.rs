@@ -32,10 +32,6 @@ OPTIONS:
     --no-console               Do not read the console (run as a server only)
     --echo-speech              With --no-console, still print what the speaker says to stdout (diagnosis;
                                stdout may be kept by a service manager, so leave it off in production)
-    --hive-discovery MODE      Hive (builds with the `hive` feature only): off, native, avahi or avahi:PATH. Makes the
-                               speaker's identity available and, for native or avahi, announces it on the home network
-                               and lists other speakers (docs/guides/hive.md). Default: not started.
-    --hive-publish-name        Include the device name in the announcement (default: only an id label is public)
 
 LANGUAGE MODEL (optional; without it only the local fast path and fallback summaries work):
     --llm-url URL              OpenAI-compatible base URL, for example https://openrouter.ai/api/v1
@@ -71,11 +67,9 @@ pub struct Cli {
     pub echo_speech: bool,
     pub voice_in: Option<PathBuf>,
     pub voice_out: Option<PathBuf>,
-    /// Hive discovery mode (`--hive-discovery`); `None` leaves the hive unstarted.
-    #[cfg(feature = "hive")]
-    pub hive: Option<crate::hive::Mode>,
-    #[cfg(feature = "hive")]
-    pub hive_publish_name: bool,
+    /// Retired flags that were given: each is accepted so an older service file still starts, and named in a
+    /// start-up warning.
+    pub retired: Vec<&'static str>,
 }
 
 impl Cli {
@@ -129,15 +123,12 @@ fn apply_flags(cli: &mut Cli, argv: &[String]) -> Result<(), String> {
                 value("--config")?;
             }
             "--data-dir" => cli.data_dir = Some(PathBuf::from(value("--data-dir")?)),
-            #[cfg(feature = "hive")]
+            // The hive was removed (REQ-CFG-088, removed). A service file written for it still starts.
             "--hive-discovery" => {
-                cli.hive = Some(
-                    crate::hive::Mode::parse(&value("--hive-discovery")?)
-                        .map_err(|e| format!("bad --hive-discovery: {e}"))?,
-                );
+                value("--hive-discovery")?;
+                cli.retired.push("--hive-discovery");
             }
-            #[cfg(feature = "hive")]
-            "--hive-publish-name" => cli.hive_publish_name = true,
+            "--hive-publish-name" => cli.retired.push("--hive-publish-name"),
             "--listen" => {
                 let listen: SocketAddr = value("--listen")?
                     .parse()
@@ -240,6 +231,20 @@ mod tests {
     fn an_unknown_flag_is_an_error() {
         let e = parse(&argv(&["--no-console", "--bogus"])).unwrap_err();
         assert_eq!(e, "unknown option `--bogus`");
+    }
+
+    // REQ-CFG-088 (removed): the hive's flags are accepted and recorded, so a service file written for them starts.
+    #[test]
+    fn the_retired_hive_flags_are_accepted_and_recorded() {
+        let (a, _) = parse(&argv(&[
+            "--hive-discovery",
+            "native",
+            "--no-console",
+            "--hive-publish-name",
+        ]))
+        .unwrap();
+        assert!(a.no_console);
+        assert_eq!(a.retired, ["--hive-discovery", "--hive-publish-name"]);
     }
 
     #[test]

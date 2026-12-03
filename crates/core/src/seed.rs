@@ -171,10 +171,6 @@ pub struct Resolved {
     pub echo_speech: bool,
     pub voice_in: Option<PathBuf>,
     pub voice_out: Option<PathBuf>,
-    #[cfg(feature = "hive")]
-    pub hive: Option<crate::hive::Mode>,
-    #[cfg(feature = "hive")]
-    pub hive_publish_name: bool,
 }
 
 /// One warning for each retired key the configuration file still sets. They are accepted so an older file loads,
@@ -187,6 +183,7 @@ fn retired_key_warnings(c: &Config) -> Vec<String> {
             "limits.max_requests_per_day",
             c.limits.max_requests_per_day.is_some(),
         ),
+        ("hive", c.hive.is_some()),
     ];
     present
         .into_iter()
@@ -278,8 +275,13 @@ pub fn resolve(
 ) -> Result<(Resolved, SettingsState, Vec<String>), String> {
     let data_dir = cli.data_dir(&file);
     let manage = !cli.create.is_empty() || !cli.rotate.is_empty();
-    let (state, warnings) =
+    let (state, mut warnings) =
         open_settings(cli.flags, cli.persona_file.as_ref(), &file, &data_dir, env)?;
+    warnings.extend(
+        cli.retired
+            .iter()
+            .map(|flag| format!("warning: `{flag}` is retired and ignored; remove it")),
+    );
     let text = |k: &str| state.get(k).as_str().map(str::to_owned);
     let listen = text("listen")
         .and_then(|l| l.parse().ok())
@@ -317,10 +319,6 @@ pub fn resolve(
         echo_speech: cli.echo_speech,
         voice_in: cli.voice_in,
         voice_out: cli.voice_out,
-        #[cfg(feature = "hive")]
-        hive: cli.hive,
-        #[cfg(feature = "hive")]
-        hive_publish_name: cli.hive_publish_name,
     };
     Ok((resolved, state, warnings))
 }
@@ -422,6 +420,22 @@ mod tests {
         let one = run(r#"{"limits": {"max_requests_per_day": 5}}"#);
         assert_eq!(one.len(), 1);
         assert!(one[0].contains("limits.max_requests_per_day"));
+    }
+
+    // REQ-CFG-088 (removed): a file and a command line written for the hive still start, with one warning each.
+    #[test]
+    fn a_retired_hive_section_and_flag_load_with_one_warning_each() {
+        let dir = TempDir::new("seed-hive");
+        let file = r#"{"hive": {"discovery": "native", "publish_name": true}}"#;
+        let (cli, _) = cli::parse(&argv(&dir, &["--hive-discovery", "avahi"])).unwrap();
+        let (_, _, warnings) = resolve(cli, Config::parse(file).unwrap(), &Env::empty()).unwrap();
+        assert_eq!(
+            warnings,
+            [
+                "warning: `hive` in the configuration file is retired and ignored; remove it",
+                "warning: `--hive-discovery` is retired and ignored; remove it",
+            ]
+        );
     }
 
     // REQ-CFG-083
@@ -531,6 +545,9 @@ mod tests {
         "esphome",
     ];
 
+    /// Top-level keys of the file that were retired: accepted so an older file loads, and ignored.
+    const RETIRED_SECTIONS: &[&str] = &["hive"];
+
     /// Fields of the settings sections that are not settings and are not mapped: three were removed and are
     /// accepted but ignored (see `settings::RETIRED`), `summarize_over_chars` is read from the parsed file, and
     /// the realtime `provider` has one possible value.
@@ -601,7 +618,9 @@ mod tests {
                 .iter()
                 .any(|k| k.path.split('/').nth(1) == Some(t.as_str()));
             assert!(
-                mapped || READ_DIRECTLY.contains(&t.as_str()),
+                mapped
+                    || READ_DIRECTLY.contains(&t.as_str())
+                    || RETIRED_SECTIONS.contains(&t.as_str()),
                 "`{t}` is a key of the file with no row in FILE_KEYS; add one, or add it to READ_DIRECTLY"
             );
         }

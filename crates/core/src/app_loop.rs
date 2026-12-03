@@ -214,7 +214,6 @@ impl App {
         let Some(line) = line else {
             self.drain().await;
             self.save_all();
-            self.leave_hive();
             return Flow::Exit;
         };
         if line.is_empty() {
@@ -222,7 +221,6 @@ impl App {
         }
         if crate::commands::is_quit(self.brain.assistant.lang(), &line) {
             self.save_all();
-            self.leave_hive();
             return Flow::Exit;
         }
         self.submit(Request {
@@ -287,7 +285,7 @@ impl App {
 
     /// The orderly stop for a signal: [`App::save_all`] with a bound on the wait. When the writes are not on disk
     /// by then the program leaves at once without running the destructors, since the writer's would wait for the
-    /// same disk, and says so. Otherwise the speaker leaves the hive, as on `quit`.
+    /// same disk, and says so.
     pub(crate) fn stop_on_signal(&self) {
         self.brain.save_usage();
         if !self.core.flush_within(crate::shutdown::FLUSH_LIMIT) {
@@ -296,17 +294,6 @@ impl App {
                 crate::shutdown::FLUSH_LIMIT.as_secs()
             );
             std::process::exit(0);
-        }
-        self.leave_hive();
-    }
-
-    /// Take the speaker off the network on an orderly stop (REQ-CFG-085): the hive's goodbye, and the Avahi service
-    /// file removed. It comes after the writes are on disk: removing the file is a write too, and a disk that did
-    /// not answer would hold it, so a stop that gave up on the disk leaves the file for the next start to replace.
-    fn leave_hive(&self) {
-        #[cfg(feature = "hive")]
-        if let Some(h) = self.core.hive() {
-            h.stop();
         }
     }
 }

@@ -57,7 +57,7 @@ use self::settings::export_settings;
 use self::speech::{
     realtime_key_clear, realtime_key_set, speak, speech_key_clear, speech_key_set, voices,
 };
-use self::status::{audit, diagnostics, hive_peers, hive_running, logs, overview};
+use self::status::{audit, diagnostics, logs, overview};
 use self::tools::{
     connection_accept, connection_add, connection_enable, connection_test, ext, skill_action,
     skill_add, tool_add, tool_enable, tool_tier,
@@ -136,7 +136,6 @@ enum Id {
     RealtimeKeySet,
     RealtimeKeyClear,
     Voices,
-    HivePeers,
     UpdateStatus,
     UpdateCheck,
     UpdateApply,
@@ -248,7 +247,6 @@ const ROUTES: &[Route] = &[
         Id::RealtimeKeyClear,
     ),
     r("GET", "/api/voices", SignedIn, Id::Voices),
-    r("GET", "/api/hive/peers", SignedIn, Id::HivePeers),
     r("GET", "/api/update", SignedIn, Id::UpdateStatus),
     r("POST", "/api/update/check", SignedIn, Id::UpdateCheck),
     r("POST", "/api/update/apply", SignedIn, Id::UpdateApply),
@@ -335,7 +333,7 @@ pub(crate) async fn handle(
         Id::Overview => overview(core),
         Id::Status => json_reply(
             StatusCode::OK,
-            &json!({ "now": core.now(), "status": core.ui_status(), "hive": hive_running(core) }),
+            &json!({ "now": core.now(), "status": core.ui_status() }),
         ),
         Id::Speak => speak(core, body).await,
         Id::EndpointCreate => create(core, body).await,
@@ -381,7 +379,6 @@ pub(crate) async fn handle(
         Id::RealtimeKeySet => realtime_key_set(core, body).await,
         Id::RealtimeKeyClear => realtime_key_clear(core),
         Id::Voices => voices(core).await,
-        Id::HivePeers => hive_peers(core),
         Id::UpdateStatus => update_status(core),
         Id::UpdateCheck => update_check(core).await,
         Id::UpdateApply => update_apply(core, body).await,

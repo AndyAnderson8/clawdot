@@ -1,6 +1,6 @@
 //! Start-up of the `clawdot` binary as one explicit sequence, [`start`]: the effective settings, the clock,
 //! the core and its stores, the management commands, the [`Brain`] and its conversation hub, a recorded
-//! utterance if asked for, the listening socket, the satellite servers, hive discovery and the update check,
+//! utterance if asked for, the listening socket, the satellite servers and the update check,
 //! ending in a running [`App`]. Each phase is a function below and fails with the message to print and the
 //! exit code. The order is part of the contract: nothing that reveals a token is printed before the socket
 //! is bound (REQ-CFG-015).
@@ -70,7 +70,7 @@ struct Running {
 
 /// Run the start-up sequence for what the command line and the configuration file said: resolve the settings,
 /// then clock, core, management commands, brain, a recorded utterance if asked for, the bound socket,
-/// satellites, hive, the admin announcement and the server. Everything after the first step reads the
+/// satellites, the admin announcement and the server. Everything after the first step reads the
 /// [`Resolved`] values and changes none of them.
 pub async fn start(cli: Cli, file: Config, env: Env) -> Result<Started, Failure> {
     let (resolved, settings, warnings) = resolve(cli, file, &env).map_err(|e| fail(2, e))?;
@@ -113,8 +113,6 @@ pub async fn start(cli: Cli, file: Config, env: Env) -> Result<Started, Failure>
     )
     .await
     .map_err(|e| fail(1, e))?;
-    #[cfg(feature = "hive")]
-    start_hive(r, &running.core);
 
     running.core.set_listen_ip(r.listen.ip());
     announce_admin(&running.core, &public);
@@ -685,30 +683,3 @@ pub async fn start_satellites(
     Ok(())
 }
 
-/// Hive milestone H0: identity and discovery. A failure is reported and the speaker carries on without it.
-#[cfg(feature = "hive")]
-pub fn start_hive(r: &Resolved, core: &Core) {
-    if let Some(mode) = r.hive.clone() {
-        let opts = crate::hive::Options {
-            mode,
-            port: r.listen.port(),
-            addr: match r.listen.ip() {
-                std::net::IpAddr::V4(a) if !a.is_unspecified() => Some(a),
-                _ => None,
-            },
-            publish_name: r.hive_publish_name,
-            name: core
-                .setting("device_name")
-                .as_str()
-                .unwrap_or("ClawDot")
-                .to_owned(),
-        };
-        let started = crate::hive::start(&r.data_dir, &opts);
-        if let Some(e) = started.problem {
-            eprintln!("clawdot: hive: {e}");
-        }
-        if let Some(h) = started.hive {
-            core.set_hive(h);
-        }
-    }
-}

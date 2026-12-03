@@ -1,5 +1,5 @@
 // The page under trouble: a session that ends while something is being typed (REQ-CFG-086), a device that does not
-// answer when the page opens or stops answering for a while (REQ-CFG-087), and a device with no hive (REQ-CFG-088).
+// answer when the page opens or stops answering for a while (REQ-CFG-087).
 // These cut the connection on purpose, which the browser reports as console errors, so they run last and take back
 // the errors they cause.
 import assert from "node:assert/strict";
@@ -8,7 +8,7 @@ import { PASSWORD } from "../mock-api.ts";
 import type { Ctx } from "../harness.ts";
 
 export async function resilience(c: Ctx): Promise<void> {
-  const { b, mock, open, T, eq, section, step } = c;
+  const { b, mock, open, T, eq, step } = c;
   const problems = b.problems.length;
 
   await step("a session that ends mid-edit keeps the open dialog and what was typed (REQ-CFG-086)", async () => {
@@ -76,13 +76,6 @@ export async function resilience(c: Ctx): Promise<void> {
     await b.until(`(T.text('#msg') ?? '').startsWith('Cannot reach the device')`, "the error toast");
     down = false;
     await b.until(`T.text('#msg') === ''`, "gone after the next refresh", 13000);
-  });
-
-  await step("a device without the hive is not asked for its speakers (REQ-CFG-088)", async () => {
-    await open("open", "#/settings/speakers");
-    await section("speakers", "Speakers");
-    await b.until(`!!T.q('#speakersoff')`, "the not-looking state");
-    assert.ok(!mock.log.some((l) => l.path === "/api/hive/peers"), "no call that would be refused");
   });
 
   // The connections cut above are reported as console errors; they were meant.

@@ -34,8 +34,6 @@ export interface AppState {
   relogin: boolean;
   /** The device did not answer when the page opened; it is asked again by itself (REQ-CFG-087). */
   waiting: boolean;
-  /** Whether the device looks for other speakers; null until it has said (REQ-CFG-088). */
-  hive: boolean | null;
 }
 
 let state: AppState = {
@@ -57,7 +55,6 @@ let state: AppState = {
   toast: { text: "", bad: false },
   relogin: false,
   waiting: false,
-  hive: null,
 };
 const subscribers = new Set<() => void>();
 
@@ -202,9 +199,9 @@ function sayingUnreachable(): boolean {
 // ----- loading -----
 
 export async function loadCore(): Promise<void> {
-  const st = await api<{ status: Status; hive?: boolean }>("GET", "/api/status");
+  const st = await api<{ status: Status }>("GET", "/api/status");
   const ov = await api<Overview>("GET", "/api/overview");
-  set({ status: st.status, overview: ov, hive: typeof st.hive === "boolean" ? st.hive : null });
+  set({ status: st.status, overview: ov });
 }
 
 /** Refresh the shared data, then tell the open tab to refresh its own. */
@@ -361,7 +358,7 @@ export function adopt(next: Settings, remount = false): Settings {
 
 /** Forget everything the last session held (webhook tokens, settings, listings), so the next sign-in starts clean. */
 export function signedOut(): void {
-  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, relogin: false, hive: null });
+  set({ fresh: {}, settings: null, ext: null, overview: null, status: null, relogin: false });
 }
 
 /**
