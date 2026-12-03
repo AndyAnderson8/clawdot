@@ -100,7 +100,7 @@ const SAMPLE_REQUESTS: [method: string, path: string, body?: unknown][] = [
 ];
 
 test("the description is read: known routes give their keys", () => {
-  assert.deepEqual([...(documented("GET", "/api/status", 200) as Set<string>)].sort(), ["now", "status"]);
+  assert.deepEqual([...(documented("GET", "/api/status", 200) as Set<string>)].sort(), ["hive", "now", "status"]);
   assert.ok((documented("GET", "/api/settings", 200) as Set<string>).has("fields"));
   assert.ok((documented("POST", "/api/endpoints", 201) as Set<string>).has("token"));
   assert.equal(documented("GET", "/api/nothing", 200), undefined);

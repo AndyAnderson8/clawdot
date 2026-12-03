@@ -126,7 +126,7 @@ export async function signIn(c: Ctx): Promise<void> {
     },
   );
 
-  await step("an expired session sends you back to sign in", async () => {
+  await step("an expired session asks to sign in over the page, and the page goes on (REQ-CFG-086)", async () => {
     await open("password");
     await b.until(`!!T.q('#pw')`, "sign-in screen");
     await T(`set('#pw', ${JSON.stringify(PASSWORD)})`);
@@ -141,11 +141,19 @@ export async function signIn(c: Ctx): Promise<void> {
     await b.until(`!!T.q('#snip-zz code.token')`, "its token is shown");
     mock.state["session"] = "other"; // the device forgot us
     await b.ev(`location.hash = '#/clock'`); // the tab's first fetch is refused
-    await b.until(`!!T.q('#login')`, "sign-in screen after a 401");
-    await eq(`T.text('#msg')`, "Please sign in again.", "explanation");
-    await T(`set('#pw', ${JSON.stringify(PASSWORD)})`);
-    await T(`submit('#loginform')`);
-    await b.until(`!!T.q('#band')`, "portal again");
+    await b.until(`T.q('#relogin')?.open === true`, "the sign-in box over the page after a 401");
+    await eq(`!!T.q('#band') && T.q('#login') === null`, true, "the portal stays under it");
+    await eq(`T.text('#relogin-title')`, "Sign in again", "it says what to do");
+    await T(`set('#rpw', 'wrong')`);
+    await T(`submit('#reloginform')`);
+    await b.until(
+      `T.text('#reloginerr') === 'That password was not accepted. Check it and try again.'`,
+      "a wrong password is refused in the box",
+    );
+    await eq(`T.q('#relogin').open`, true, "and the box stays");
+    await T(`set('#rpw', ${JSON.stringify(PASSWORD)})`);
+    await T(`submit('#reloginform')`);
+    await b.until(`T.q('#relogin') === null`, "the box closes after signing in");
     await b.ev(`location.hash = '#/settings/webhooks'`);
     await b.until(`!!T.q('#snip-zz')`, "the webhooks again");
     await eq(`T.q('#snip-zz code.token') === null`, true, "the old token is gone with the old session");

@@ -54,6 +54,19 @@ pub fn is_private_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether an address is link-local (`169.254.0.0/16`, `fe80::/10`, or the first as IPv4-mapped IPv6): where a cloud
+/// metadata service answers. No outbound connection goes there ([`crate::transport::Connector::dial`]).
+#[must_use]
+pub fn is_link_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.is_link_local(),
+            None => (v6.segments()[0] & 0xffc0) == 0xfe80,
+        },
+    }
+}
+
 /// Whether talking to `endpoint` would send plain text beyond the private network: no TLS and a host that is not
 /// local. A client that carries a key, audio or a conversation refuses such an endpoint.
 #[must_use]

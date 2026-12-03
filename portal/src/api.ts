@@ -4,10 +4,13 @@ export class ApiError extends Error {
   status: number;
   /** A short machine-readable cause, when the device gives one (for example `no_speaker`). */
   reason: string;
-  constructor(message: string, status: number, reason = "") {
+  /** The session token the call was sent with, so a refusal of an old one can be told from one of the current. */
+  sent: string;
+  constructor(message: string, status: number, reason = "", sent = "") {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.sent = sent;
   }
 }
 
@@ -49,7 +52,8 @@ export async function api<T = unknown>(
   timeoutMs = TIMEOUT_MS,
 ): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = "Bearer " + token;
+  const sent = token;
+  if (sent) headers["Authorization"] = "Bearer " + sent;
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), timeoutMs);
   let r: Response;
@@ -69,7 +73,7 @@ export async function api<T = unknown>(
     }
   } catch (x) {
     // A device that does not answer must not leave a button waiting for ever.
-    if (stop.signal.aborted) throw new Error("The device did not answer in time. Try again.");
+    if (stop.signal.aborted) throw new Error(TIMED_OUT);
     throw x;
   } finally {
     clearTimeout(timer);
@@ -79,8 +83,21 @@ export async function api<T = unknown>(
       data.message ?? data.error ?? `The device answered with error ${r.status}.`,
       r.status,
       data.reason ?? "",
+      sent,
     );
   return data as T;
+}
+
+/** What the page says when the device does not answer. Both go by themselves once it answers again. */
+export const UNREACHABLE = "Cannot reach the device. Check that it is on and on your network, then try again.";
+export const TIMED_OUT = "The device did not answer in time. Try again.";
+
+/**
+ * A 401 for a call sent with a session that has since been replaced by a new sign-in: it says nothing about the
+ * session the page holds now.
+ */
+export function staleRefusal(x: unknown): boolean {
+  return x instanceof ApiError && x.status === 401 && token !== "" && x.sent !== token;
 }
 
 /** The text to show for a failed call, as the page has always worded it. */
@@ -89,8 +106,7 @@ export function failText(x: unknown): { text: string; signIn: boolean } {
   if (status === 401) return { text: "Please sign in again.", signIn: true };
   if (status === 429) return { text: "Too many attempts. Wait a few seconds and try again.", signIn: false };
   // A browser words "the device cannot be reached" in its own way ("Failed to fetch", "Load failed"); say it plainly.
-  if (x instanceof TypeError)
-    return { text: "Cannot reach the device. Check that it is on and on your network, then try again.", signIn: false };
+  if (x instanceof TypeError) return { text: UNREACHABLE, signIn: false };
   const msg = x instanceof Error ? x.message : "";
   return { text: msg || "Something went wrong. Try again.", signIn: false };
 }

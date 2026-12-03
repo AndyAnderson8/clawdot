@@ -433,6 +433,13 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       // A test can make chosen calls fail: `refuse` gives a status and a message for each call to turn away.
       const refuse = st["refuse"] as
         ((method: string, path: string, body: Json | null) => [number, string] | undefined) | undefined;
+      // A device that does not answer at all: `drop` says which calls to cut off with no answer, as a device that is
+      // off or restarting does.
+      const drop = st["drop"] as ((method: string, path: string) => boolean) | undefined;
+      if (drop?.(m, path)) {
+        req.socket.destroy();
+        return;
+      }
       const refused = refuse?.(m, path, body);
       if (refused) return err(refused[0], refused[1]);
 
@@ -509,6 +516,8 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
             quiet_hours: { active: false },
             ...(st["statusExtra"] as Json | undefined),
           },
+          // Like the device: whether it looks for other speakers (REQ-CFG-088).
+          hive: !!st["hive"],
         });
       if (m === "GET" && path === "/api/overview")
         return send(200, { now: now(), endpoints: st["endpoints"], events: st["events"] });
@@ -740,6 +749,21 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
         if (m === "DELETE") {
           if (!list.some((i) => i["id"] === id)) return err(404, "no such timer, alarm, or reminder");
           st["schedule"] = list.filter((i) => i["id"] !== id);
+          return send(200, sched());
+        }
+        // Like the device: an edit of a countdown that leaves out the length keeps the exact time it has left.
+        const was = id ? list.find((i) => i["id"] === id) : undefined;
+        if (
+          (was?.["countdown"] || was?.["kind"] === "timer") &&
+          was["kind"] === body.kind &&
+          body.seconds === undefined &&
+          !body.date &&
+          !body.time
+        ) {
+          const left = Math.max(1, Number(was["fire_at"]) - now());
+          st["schedule"] = list.map((i) =>
+            i["id"] === id ? { ...was, label: body.label, fire_at: now() + left, seconds_left: left } : i,
+          );
           return send(200, sched());
         }
         if (body.kind === "timer" && !(body.seconds >= 1)) return err(400, "Timers run from 1 second to 24 hours.");

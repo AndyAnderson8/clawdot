@@ -56,6 +56,20 @@ pub(super) fn overview(core: &Core) -> Resp {
     )
 }
 
+/// Whether this speaker looks for other speakers, so the page asks `GET /api/hive/peers` only when it can answer
+/// (REQ-CFG-088).
+pub(super) fn hive_running(core: &Core) -> bool {
+    #[cfg(feature = "hive")]
+    {
+        core.hive().is_some()
+    }
+    #[cfg(not(feature = "hive"))]
+    {
+        let _ = core;
+        false
+    }
+}
+
 /// `GET /api/hive/peers`: this speaker's identity and the speakers found on the network (hive milestone H0).
 /// 404 when the build has no hive support or it was not started. Nothing secret is in the answer.
 pub(super) fn hive_peers(core: &Core) -> Resp {
