@@ -65,7 +65,7 @@ case "$cmd" in
     sync_ff dev
     [ "$(gate_mode)" = full ] || die "scripts/gate-mode is 'stabilization'; switch it to 'full' (ADR-0018) before publishing a release"
     ! git rev-parse -q --verify "refs/tags/v$ver" >/dev/null || die "tag v$ver already exists"
-    git show dev:CHANGELOG.md | grep -q "^## \[$ver\]" ||
+    grep -q "^## \[$ver\]" <(git show dev:CHANGELOG.md) ||
       die "dev's CHANGELOG.md has no entry for $ver. Run 'scripts/release.sh prepare $ver' and land the release branch into dev first."
     git merge-base --is-ancestor main dev ||
       die "main has commits that dev lacks (a hotfix?). Back-merge main into dev on a chore/ branch first (docs/process/runbook.md)."
@@ -81,7 +81,7 @@ case "$cmd" in
     [ -z "$(git status --porcelain)" ] || die "working tree is not clean"
     sync_ff main
     ! git rev-parse -q --verify "refs/tags/v$ver" >/dev/null || die "tag v$ver already exists"
-    git show main:CHANGELOG.md | grep -q "^## \[$ver\]" || die "main's CHANGELOG.md has no entry for $ver"
+    grep -q "^## \[$ver\]" <(git show main:CHANGELOG.md) || die "main's CHANGELOG.md has no entry for $ver"
     confirm_human
     tag_main
     git checkout -q dev

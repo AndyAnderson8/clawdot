@@ -119,7 +119,7 @@ portal_re='^(portal/|crates/core/src/ui\.html$)'
 portal_relevant() {
   [ -n "${CI:-}" ] && [ "$fast" -eq 0 ] && return 0
   if [ "$fast" -eq 1 ]; then changed_matches "$portal_re"; return; fi
-  { git diff --name-only dev...HEAD; git diff --name-only HEAD; git diff --cached --name-only; } 2>/dev/null | grep -qE "$portal_re"
+  { git diff --name-only dev...HEAD; git diff --name-only HEAD; git diff --cached --name-only; } 2>/dev/null | grep -E "$portal_re" >/dev/null
 }
 if [ -d portal ] && portal_relevant; then
   if ! command -v npm >/dev/null 2>&1; then
