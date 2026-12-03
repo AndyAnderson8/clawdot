@@ -2,14 +2,16 @@
 // page's own "Are you sure?" dialog, and a guard against the browser's confirm box.
 export const HELPERS = `(() => {
   const settle = () => new Promise((r) => setTimeout(r, 50));
+  const appear = async (find) => { for (let i = 0; i < 40; i++) { const e = find(); if (e) return e; await new Promise((r) => setTimeout(r, 50)); } return find(); };
   window.T = {
     q: (s) => document.querySelector(s),
     all: (s) => [...document.querySelectorAll(s)],
     text: (s) => (document.querySelector(s)?.textContent ?? null),
     settle,
     set: async (s, v) => { const e = document.querySelector(s); if (!e) throw new Error('no ' + s); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); await settle(); },
-    click: async (s) => { const e = document.querySelector(s); if (!e) throw new Error('no ' + s); e.click(); await settle(); },
-    clickText: async (scope, text) => { const e = [...document.querySelectorAll(scope + ' button, ' + scope + ' a, ' + scope + ' summary')].find((x) => x.textContent.trim() === text); if (!e) throw new Error('no "' + text + '" in ' + scope); e.click(); await settle(); },
+    // The element may not be drawn yet (a dialog that just opened, on a slow runner): look again for up to 2 s.
+    click: async (s) => { const e = await appear(() => document.querySelector(s)); if (!e) throw new Error('no ' + s); e.click(); await settle(); },
+    clickText: async (scope, text) => { const e = await appear(() => [...document.querySelectorAll(scope + ' button, ' + scope + ' a, ' + scope + ' summary')].find((x) => x.textContent.trim() === text)); if (!e) throw new Error('no "' + text + '" in ' + scope); e.click(); await settle(); },
     submit: async (s) => { const f = document.querySelector(s); f.requestSubmit(); await settle(); },
     wide: () => {
       // A wide stack with extra spacing, so a layout that only fits narrow system fonts (Linux CI) shows itself here.
