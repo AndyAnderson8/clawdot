@@ -70,9 +70,10 @@ impl<H: ToolHost> Turn<'_, H> {
             return Some(self.stopped(Stop::Deadline));
         }
         if let Err(limit) = self.usage.check(self.day) {
-            self.result.speech = limit.to_string();
+            // Ended like any other turn, with the words said as the reply, so the history keeps its bound and
+            // holds no run of unanswered requests (REQ-AST-007).
             self.result.end = TurnEnd::Limit(limit);
-            return Some(take(&mut self.result));
+            return Some(self.finish(&limit.to_string()));
         }
         None
     }
@@ -135,9 +136,8 @@ impl<H: ToolHost> Turn<'_, H> {
             Some(Err(e)) => {
                 // An answer that was cut off after it began may have been billed (REQ-AST-011).
                 self.usage.record_failed(day, &req, &e);
-                self.result.speech = "Sorry, I couldn't reach the language model.".to_owned();
                 self.result.end = TurnEnd::Failed(e);
-                Err(take(&mut self.result))
+                Err(self.finish("Sorry, I couldn't reach the language model."))
             }
         }
     }
