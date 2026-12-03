@@ -80,10 +80,10 @@ Files go to `%USERPROFILE%\clawdot-speech`. If the first run says execution of s
 # speech to text, port 8081
 whisper-server -m ggml-base.en.bin --host 127.0.0.1 --port 8081 -t 4 --inference-path /v1/audio/transcriptions
 # text to speech and the single speech URL, port 8082
-python scripts/dev/piper_openai_shim.py --voice-dir ./voices --voice en_US-joe-medium --port 8082 --stt-url http://127.0.0.1:8081
+python3 scripts/dev/piper_openai_shim.py --voice-dir ./voices --voice en_US-joe-medium --port 8082 --stt-url http://127.0.0.1:8081
 ```
 
-Downloads: `https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip` (Windows, SHA-256 `6ba69e34...816ccb`) or `whisper-bin-ubuntu-x64.tar.gz` (Linux, `a72becf1...81c`); the model `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin` (SHA-256 `a03779c8...d002`); `pip install piper-tts==1.8.0`; `python -m piper.download_voices --download-dir voices en_US-joe-medium`. (`b5454` is whisper.cpp's build tag for release v1.9.5; the `v1.9.5` release page itself has no binaries.) Full hashes are in the scripts.
+Downloads: `https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip` (Windows, SHA-256 `6ba69e34...816ccb`) or `whisper-bin-ubuntu-x64.tar.gz` (Linux, `a72becf1...81c`); the model `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin` (SHA-256 `a03779c8...d002`); `pip install piper-tts==1.8.0`; `python3 -m piper.download_voices --download-dir voices en_US-joe-medium` (`python3` on Linux and macOS; on Windows `python`). (`b5454` is whisper.cpp's build tag for release v1.9.5; the `v1.9.5` release page itself has no binaries.) Full hashes are in the scripts.
 
 ## ClawDot configuration
 

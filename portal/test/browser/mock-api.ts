@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sameService } from "../../src/providers.ts";
 
 export const PASSWORD = "correct horse battery";
 
@@ -286,6 +287,8 @@ function seed(mode: string): Json {
     notesOn: true,
     speechOn: false,
     keyHint: "sk-or-…c9f2",
+    // The service the key was kept for: the saved one (REQ-CFG-082).
+    keyUrl: "https://api.example.com/v1",
     notes: [{ id: 1, text: "my printer is <b>Pixel</b>", ts: t - 3600 }],
     nextNote: 2,
     skills: [{ name: "Good night", instructions: "Turn off the lights.", tools: ["set_light"], enabled: true }],
@@ -377,10 +380,18 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
 
   const ext = () => ({ tools: st["tools"], mcp: st["mcp"], skills: st["skills"], problems: st["problems"] });
   const sched = () => ({ now: now(), clock_valid: true, items: st["schedule"] });
+  const savedLlmUrl = (): string => {
+    const f = (st["settings"] as Record<string, { value?: unknown } | undefined>)["llm_url"];
+    return typeof f?.value === "string" ? f.value : "";
+  };
   const settingsJson = (note?: string) => ({
     fields: st["settings"],
     restart_needed: st["restart"],
-    llm: { key_present: !!st["keyHint"], key_hint: st["keyHint"] || null },
+    llm: {
+      key_present: !!st["keyHint"] && sameService(String(st["keyUrl"] ?? ""), String(savedLlmUrl())),
+      key_hint: st["keyHint"] || null,
+      key_url: st["keyHint"] ? String(st["keyUrl"] ?? "") || null : null,
+    },
     speech: { key_present: !!st["speechKey"], key_hint: st["speechKey"] || null },
     realtime: {
       configured: !!st["realtimeKey"],
@@ -520,7 +531,10 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       if (m === "GET" && path === "/api/models") return send(200, { models: ["model-b", "model-a", "free/model-c"] });
       if (m === "POST" && path === "/api/models") {
         const key = typeof body.key === "string" ? body.key : "";
-        const ok = key ? key.startsWith("sk-") : !!st["keyHint"];
+        // Like the device: without a typed key, only the key kept for this very service may be used (REQ-CFG-082).
+        if (!key && !(st["keyHint"] && sameService(String(st["keyUrl"] ?? ""), String(body.url ?? ""))))
+          return err(409, "Paste the key for this provider and press Check key.");
+        const ok = key ? key.startsWith("sk-") : true;
         if (!ok)
           return err(
             401,
@@ -535,6 +549,7 @@ export async function startMock(initial: "setup" | "password" | "open" = "open")
       if (m === "PUT" && path === "/api/llm/key") {
         const k = String(body.key ?? "");
         st["keyHint"] = k.slice(0, 6) + "…" + k.slice(-4);
+        st["keyUrl"] = String(body.url ?? savedLlmUrl());
         return send(200, { hint: st["keyHint"] });
       }
       for (const [route, slot] of [

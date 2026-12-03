@@ -26,7 +26,7 @@ impl Clock for Noon {
 
 pub(super) struct Portal {
     addr: SocketAddr,
-    core: Arc<Core>,
+    pub(super) core: Arc<Core>,
     _stop: tokio::sync::oneshot::Sender<()>,
 }
 
@@ -1411,7 +1411,7 @@ async fn a_pasted_key_is_kept_masked_and_never_returned_whole() {
     let (_, v) = call(&p, "POST", "/api/setup", "", setup).await;
     let session = format!("Bearer {}", v["token"].as_str().unwrap());
     // Not signed in: refused.
-    let put = r#"{"key":"sk-test-0123456789abcdef0123"}"#;
+    let put = r#"{"key":"sk-test-0123456789abcdef0123","url":"https://x.example/v1"}"#;
     assert_eq!(call(&p, "PUT", "/api/llm/key", "", put).await.0, 401);
     // Signed in: kept, and only the ends come back.
     let (s, v) = call(&p, "PUT", "/api/llm/key", &session, put).await;
@@ -1429,16 +1429,22 @@ async fn a_pasted_key_is_kept_masked_and_never_returned_whole() {
             "PUT",
             "/api/llm/key",
             &session,
-            r#"{"key":"two words"}"#
+            r#"{"key":"two words","url":"https://x.example/v1"}"#
         )
         .await
         .0,
         400
     );
     assert_eq!(
-        call(&p, "PUT", "/api/llm/key", &session, r#"{"key":""}"#)
-            .await
-            .0,
+        call(
+            &p,
+            "PUT",
+            "/api/llm/key",
+            &session,
+            r#"{"key":"","url":"https://x.example/v1"}"#
+        )
+        .await
+        .0,
         400
     );
     // Asking for models needs a provider.

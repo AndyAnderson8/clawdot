@@ -1,6 +1,6 @@
 //! The language-model service: its list of models and its key (REQ-CFG-081).
 
-use super::common::{KeyBody, Resp, error, json_or_reply, json_reply};
+use super::common::{Resp, error, json_or_reply, json_reply};
 use crate::app::{Core, Op};
 use hyper::StatusCode;
 use hyper::body::Incoming;
@@ -27,16 +27,27 @@ pub(super) async fn models(core: &Core) -> Resp {
     fetch_models(&url, &saved_llm_key(core)).await
 }
 
-/// The key in use for the language-model service: the one pasted into the portal, or else the value of the
-/// environment variable the saved settings name.
+/// The key in use for the saved language-model service: the one pasted into the portal for it, or else the value of
+/// the environment variable the saved settings name.
 fn saved_llm_key(core: &Core) -> String {
-    core.secrets()
-        .get(crate::secrets::LLM_KEY)
-        .unwrap_or_else(|| {
-            let s = core.ui_settings();
-            let var = s["fields"]["llm_key_env"]["value"].as_str().unwrap_or("");
-            core.env().get(var).unwrap_or_default()
-        })
+    let s = core.ui_settings();
+    let url = s["fields"]["llm_url"]["value"].as_str().unwrap_or("");
+    core.secrets().llm_key_for(url).unwrap_or_else(|| {
+        let var = s["fields"]["llm_key_env"]["value"].as_str().unwrap_or("");
+        core.env().get(var).unwrap_or_default()
+    })
+}
+
+/// The key that may be sent to the service at `url` without one being typed: the key pasted for that very service,
+/// or, when `url` is the saved service, the value of the saved environment variable. `None` for any other service: a
+/// key kept for one service is never sent to another (REQ-CFG-082).
+fn stored_key_for(core: &Core, url: &str) -> Option<String> {
+    if let Some(k) = core.secrets().llm_key_for(url) {
+        return Some(k);
+    }
+    let s = core.ui_settings();
+    let saved = s["fields"]["llm_url"]["value"].as_str().unwrap_or("");
+    crate::secrets::same_service(saved, url).then(|| saved_llm_key(core))
 }
 
 /// Ask a language-model service for its models with `key`, and say in plain words why it could not.
@@ -76,18 +87,50 @@ pub(super) async fn models_with_key(core: &Core, body: Incoming) -> Resp {
     }
     let key = match ask.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         Some(k) => k.to_owned(),
-        None => saved_llm_key(core),
+        None => match stored_key_for(core, url) {
+            Some(k) => k,
+            None => {
+                return error(
+                    StatusCode::CONFLICT,
+                    "Paste the key for this provider and press Check key. A key kept for another provider is never sent to this one.",
+                );
+            }
+        },
     };
     fetch_models(url, &key).await
 }
 
-/// `PUT /api/llm/key`: keep the key pasted on the page and use it from now on.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LlmKey {
+    key: String,
+    /// The service the key is for. Left out, the saved one.
+    #[serde(default)]
+    url: Option<String>,
+}
+
+/// `PUT /api/llm/key`: keep the key pasted on the page for the service at `url` (the saved service when left out). It
+/// is only ever sent to that service (REQ-CFG-082): pasted for a service that is not saved yet, it is used once that
+/// service is saved, and the running assistant goes on with what it had until then.
 pub(super) async fn llm_key_set(core: &Core, body: Incoming) -> Resp {
-    let k = match json_or_reply::<KeyBody>(body).await {
+    let k = match json_or_reply::<LlmKey>(body).await {
         Ok(k) => k,
         Err(r) => return r,
     };
-    if let Err(m) = core.secrets().set(crate::secrets::LLM_KEY, &k.key) {
+    let url = match k.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => u.to_owned(),
+        None => core.ui_settings()["fields"]["llm_url"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned(),
+    };
+    if url.is_empty() {
+        return error(
+            StatusCode::CONFLICT,
+            "Choose a provider first: a key is kept for one provider.",
+        );
+    }
+    if let Err(m) = core.secrets().set_llm_key(&k.key, &url) {
         return error(StatusCode::BAD_REQUEST, &m);
     }
     rekeyed(core, "saved").await
@@ -95,7 +138,7 @@ pub(super) async fn llm_key_set(core: &Core, body: Incoming) -> Resp {
 
 /// `DELETE /api/llm/key`: forget the stored key.
 pub(super) async fn llm_key_clear(core: &Core) -> Resp {
-    if let Err(m) = core.secrets().clear(crate::secrets::LLM_KEY) {
+    if let Err(m) = core.secrets().clear_llm_key() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, &m);
     }
     rekeyed(core, "removed").await

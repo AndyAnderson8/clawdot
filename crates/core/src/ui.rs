@@ -78,6 +78,8 @@ mod tools;
 mod update;
 
 #[cfg(test)]
+mod key_scope_tests;
+#[cfg(test)]
 mod rekey_tests;
 #[cfg(test)]
 mod tests;

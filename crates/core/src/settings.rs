@@ -802,7 +802,7 @@ fn key_env_name(v: &Value, env: EnvRef<'_>, what: &str, pasted: bool) -> Result<
     }
     if !pasted && env(&n).is_none_or(|v| v.is_empty()) {
         return Err(format!(
-            "The environment variable {n} is not set where ClawDot runs. Set it there (in the environment ClawDot is started with, for example its service or supervisor's environment file), restart ClawDot, then save this again."
+            "The environment variable {n} is not set where ClawDot runs. Set it there (in the environment ClawDot is started with, for example its service or supervisor's environment file), restart ClawDot, then save this again. Or paste the key under API key and press Check key first."
         ));
     }
     Ok(json!(n))
@@ -1240,6 +1240,7 @@ impl SettingsState {
             fields.insert(f.key.to_owned(), Value::Object(entry));
         }
         let key_env = eff["llm_key_env"].0.as_str().unwrap_or("");
+        let llm_url = eff["llm_url"].0.as_str().unwrap_or("");
         let rt = {
             let live = self.values_of(&eff).into_iter().collect::<Map<_, _>>();
             crate::rtvoice::RtSettings::from_live(&live)
@@ -1250,10 +1251,13 @@ impl SettingsState {
             "speech_configured": self.speech_configured,
             "llm": {
                 "configured": !eff["llm_url"].0.is_null() && !eff["llm_model"].0.is_null(),
-                "key_present": self.secrets.get(crate::secrets::LLM_KEY).is_some()
+                // Whether the saved service has a key to use: one pasted for it, or the named variable.
+                "key_present": self.secrets.llm_key_for(llm_url).is_some()
                     || (self.env)(key_env).is_some_and(|v| !v.is_empty()),
-                // The first and last few characters of the key pasted into the page, never the key.
+                // The first and last few characters of the key pasted into the page, never the key, and the
+                // service it was pasted for: it is used for that service only (REQ-CFG-082).
                 "key_hint": self.secrets.hint(crate::secrets::LLM_KEY),
+                "key_url": self.secrets.llm_key_url(),
             },
             // Never the key: whether realtime voice can run, the provider, and the masked end of a pasted key.
             "realtime": {

@@ -14,7 +14,7 @@ async fn a_key_the_running_assistant_could_not_take_is_reported_as_saved_but_not
     let (_, v) = call(&p, "POST", "/api/setup", "", setup).await;
     let session = format!("Bearer {}", v["token"].as_str().unwrap());
 
-    let put = r#"{"key":"sk-test-0123456789abcdef0123"}"#;
+    let put = r#"{"key":"sk-test-0123456789abcdef0123","url":"https://x.example/v1"}"#;
     let (s, v) = call(&p, "PUT", "/api/llm/key", &session, put).await;
     assert_eq!(s, 503, "{v}");
     let msg = v["error"].as_str().unwrap();

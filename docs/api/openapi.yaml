@@ -1157,8 +1157,11 @@ paths:
       tags: [Settings]
       summary: The same list, asking with a key typed on the page
       description: |
-        Checks a key before it is kept, and keeps the key out of web addresses. Without `key`, the stored key
-        (or the one in the saved environment variable) is used. The key is not echoed and not stored by this call.
+        Checks a key before it is kept, and keeps the key out of web addresses. Without `key`, only a key kept for
+        this very service is used: the one pasted for it, or, when `url` is the saved service, the one in the saved
+        environment variable. A key kept for another service is never sent (REQ-CFG-082); the answer is then `409`.
+        Addresses are compared trimmed, without trailing slashes, with the scheme and host in lower case. The key is
+        not echoed and not stored by this call.
       operationId: listModelsWithKey
       requestBody:
         required: true
@@ -1177,7 +1180,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409":
-          description: Choose a provider first.
+          description: Choose a provider first, or paste the key for this provider (no key is kept for it).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1188,8 +1191,9 @@ paths:
       tags: [Settings]
       summary: Keep the language-model key pasted on the page
       description: |
-        The key is stored on the device (write-only) and used from now on. The response never contains it,
-        only the masked hint.
+        The key is stored on the device (write-only) for the service at `url` (the saved service when left out),
+        replacing any earlier key, and is only ever sent to that service (REQ-CFG-082). Kept for a service that is
+        not saved yet, it is used once that service is saved. The response never contains it, only the masked hint.
       operationId: setLlmKey
       requestBody:
         required: true
@@ -1201,9 +1205,15 @@ paths:
               additionalProperties: false
               properties:
                 key: { type: string, writeOnly: true }
+                url: { type: [string, "null"], description: "The service the key is for. Left out, the saved one." }
       responses:
         "200": { $ref: "#/components/responses/KeyHint" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "409":
+          description: No service is saved and none was named, so there is nothing to keep the key for.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -2233,10 +2243,17 @@ components:
           type: object
           properties:
             configured: { type: boolean }
-            key_present: { type: boolean }
+            key_present:
+              type: boolean
+              description: The saved service has a key to use (one pasted for it, or the named environment variable).
             key_hint:
               type: [string, "null"]
               description: The first and last few characters of the pasted key. Never the key.
+            key_url:
+              type: [string, "null"]
+              description: |
+                The service the pasted key was checked against and kept for (REQ-CFG-082). The key is sent to that
+                service only; with another service saved it is not used. Not a secret.
         realtime:
           type: object
           description: The optional realtime voice (REQ-RTV-008). Never the key.
