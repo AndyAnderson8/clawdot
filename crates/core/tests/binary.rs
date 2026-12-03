@@ -43,6 +43,18 @@ fn free_port() -> u16 {
     }
 }
 
+/// Write a config with a speech section pointing at `speech_port` and a satellite listener on `sat_port`.
+fn write_satellite_config(cfg: &std::path::Path, speech_port: u16, sat_port: u16) {
+    std::fs::write(
+        cfg,
+        format!(
+            r#"{{"speech": {{"url": "http://127.0.0.1:{speech_port}/v1", "stt_model": "w", "tts_model": "t", "voice": "v"}},
+                "satellite": {{"listen": "127.0.0.1:{sat_port}"}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
 /// A scratch directory with a name no other run can have (process id, a counter, and the clock), removed when
 /// dropped, also after a failed assertion. A directory left by a crashed run can therefore never be reused.
 /// Declare it before the [`Server`] that uses it: the server is dropped (killed) first.
@@ -178,13 +190,20 @@ impl Server {
     /// known to be free until the child binds it, so when the child exits saying the port is taken, another
     /// port is picked and it is started again (a few times). Returns the server and the port it listens on.
     fn start_free(args: &[&str], console: bool) -> (Self, u16) {
+        Self::start_free_with(console, |port| {
+            args.iter()
+                .map(|a| a.replace("{port}", &port.to_string()))
+                .collect()
+        })
+    }
+
+    /// Like [`Server::start_free`], but `args_for` builds the arguments for each attempt from the port, so a
+    /// test that needs a second free port (written into a config file, say) can pick a fresh one every time.
+    fn start_free_with(console: bool, mut args_for: impl FnMut(u16) -> Vec<String>) -> (Self, u16) {
         const TRIES: usize = 5;
         for attempt in 1..=TRIES {
             let port = free_port();
-            let args: Vec<String> = args
-                .iter()
-                .map(|a| a.replace("{port}", &port.to_string()))
-                .collect();
+            let args = args_for(port);
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let mut server = Self::start(&args, console);
             let end = Instant::now() + START;
@@ -195,7 +214,14 @@ impl Server {
                 if server.child.try_wait().unwrap().is_some() {
                     // Let the stderr thread finish reading what the child printed.
                     std::thread::sleep(Duration::from_millis(100));
-                    let taken = server.err.lock().unwrap().contains("is using port");
+                    // "is using port" is the main listener's message; the satellite listener reports the OS
+                    // error (address in use: 98 on Linux, 48 on macOS, 10048 on Windows).
+                    let err = server.err.lock().unwrap();
+                    let taken = err.contains("is using port")
+                        || ["(os error 98)", "(os error 48)", "(os error 10048)"]
+                            .iter()
+                            .any(|code| err.contains(code));
+                    drop(err);
                     if taken && attempt < TRIES {
                         break;
                     }
@@ -229,7 +255,12 @@ impl Server {
                 Ok(line) if matches(&line) => return line,
                 Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    panic!("the binary exited before it printed {what}")
+                    // Let the stderr thread finish reading what the child printed.
+                    std::thread::sleep(Duration::from_millis(100));
+                    panic!(
+                        "the binary exited before it printed {what}\nstderr: {}",
+                        self.err.lock().unwrap()
+                    )
                 }
             }
         }
@@ -823,31 +854,26 @@ fn a_satellite_can_hold_a_whole_conversation_over_tcp() {
     use clawdot_protocol::{Decoder, Limits, encode};
 
     let speech_port = fake_speech_provider("set a timer for ten minutes");
-    let sat_port = free_port();
     let dir = TempDir::new("sat-test");
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = dir.join("config.json");
-    std::fs::write(
-        &cfg,
-        format!(
-            r#"{{"speech": {{"url": "http://127.0.0.1:{speech_port}/v1", "stt_model": "w", "tts_model": "t", "voice": "v"}},
-                "satellite": {{"listen": "127.0.0.1:{sat_port}"}}}}"#
-        ),
-    )
-    .unwrap();
-    let (mut server, _) = Server::start_free(
-        &[
-            "--no-console",
-            "--echo-speech",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--listen",
-            "127.0.0.1:{port}",
-            "--data-dir",
-            dir.join("state").to_str().unwrap(),
-        ],
-        false,
-    );
+    // The satellite port goes in the config file, so pick a fresh one on every start attempt too.
+    let sat_port = std::cell::Cell::new(0);
+    let (mut server, _) = Server::start_free_with(false, |port| {
+        sat_port.set(free_port());
+        write_satellite_config(&cfg, speech_port, sat_port.get());
+        vec![
+            "--no-console".into(),
+            "--echo-speech".into(),
+            "--config".into(),
+            cfg.to_str().unwrap().into(),
+            "--listen".into(),
+            format!("127.0.0.1:{port}"),
+            "--data-dir".into(),
+            dir.join("state").to_str().unwrap().into(),
+        ]
+    });
+    let sat_port = sat_port.get();
     // The satellite listener is bound before this line is printed.
     server.wait_for(&["satellites connect to", "listening on"], START);
 
@@ -974,32 +1000,27 @@ fn an_agent_event_is_spoken_on_the_satellite_and_a_spoken_reply_reaches_the_brid
     use clawdot_protocol::{Decoder, Limits};
 
     let speech_port = fake_speech_provider("keep going and add tests");
-    let sat_port = free_port();
     let dir = TempDir::new("headline");
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = dir.join("config.json");
-    std::fs::write(
-        &cfg,
-        format!(
-            r#"{{"speech": {{"url": "http://127.0.0.1:{speech_port}/v1", "stt_model": "w", "tts_model": "t", "voice": "v"}},
-                "satellite": {{"listen": "127.0.0.1:{sat_port}"}}}}"#
-        ),
-    )
-    .unwrap();
     let token = create_endpoint(&dir.join("state"));
-    let (mut server, http_port) = Server::start_free(
-        &[
-            "--no-console",
-            "--echo-speech",
-            "--config",
-            cfg.to_str().unwrap(),
-            "--listen",
-            "127.0.0.1:{port}",
-            "--data-dir",
-            dir.join("state").to_str().unwrap(),
-        ],
-        false,
-    );
+    // The satellite port goes in the config file, so pick a fresh one on every start attempt too.
+    let sat_port = std::cell::Cell::new(0);
+    let (mut server, http_port) = Server::start_free_with(false, |port| {
+        sat_port.set(free_port());
+        write_satellite_config(&cfg, speech_port, sat_port.get());
+        vec![
+            "--no-console".into(),
+            "--echo-speech".into(),
+            "--config".into(),
+            cfg.to_str().unwrap().into(),
+            "--listen".into(),
+            format!("127.0.0.1:{port}"),
+            "--data-dir".into(),
+            dir.join("state").to_str().unwrap().into(),
+        ]
+    });
+    let sat_port = sat_port.get();
     // Both listeners are bound before these lines are printed.
     server.wait_for(&["satellites connect to", "listening on"], START);
 
